@@ -53,8 +53,8 @@
     stream.getVideoTracks()[0].addEventListener('ended', () => stop());
     frame = document.createElement('canvas');
     if (recOn()) recPrune();
-    renderRecBtn();
     renderBar();
+    renderRecBtn();
     setHeaderActive(true);
     setStatus('인식 데이터 준비 중...');
     await loadScreenOcrWorker();
@@ -330,14 +330,24 @@
     endWatch = { famKey: d.famKey, diffKey: d.diffKey, charName, wild: isWildTarget(charName, d.famKey), until: Date.now() + END_WATCH_MS };
   }
 
+  // 완료 확인창을 취소해서 감시를 다시 걸면(rearm) "나가기"가 연달아 3번 안 보인 뒤부터 다시 잡는다 - 취소한 그 "나가기"로
+  // 곧바로 또 뜨지 않게(2026-11-29: 잘못 뜬 확인창을 취소했더니 진짜 끝에서 안 떠서 감시를 다시 걸게 함).
+  const END_REARM_CLEAR = 3;
   async function checkEnd(f, lines, titleKey) {
     if (Date.now() > endWatch.until) { log(`레이드 끝 감시 그만: ${endWatch.charName} ${raidShort(endWatch.famKey)} - 시간 지남`); endWatch = null; return; }
     if (titleKey !== endWatch.famKey) return;
-    if (!lines.some(l => hasExitText(l.text)) && !hasExitText(await readRegion(f, RAID_BUTTON_REGION))) return;
+    const exit = lines.some(l => hasExitText(l.text)) || hasExitText(await readRegion(f, RAID_BUTTON_REGION));
     if (!endWatch) return; // 버튼을 읽는 사이 다음 입장 창 등으로 감시가 바뀌었으면 그만
+    if (endWatch.rearm != null) {
+      endWatch.rearm = exit ? 0 : endWatch.rearm + 1;
+      if (endWatch.rearm >= END_REARM_CLEAR) { delete endWatch.rearm; log(`레이드 끝 감시 다시 켬: ${endWatch.charName} ${raidShort(endWatch.famKey)}`); }
+      return;
+    }
+    if (!exit) return;
     const w = endWatch;
     endWatch = null;
     log(`레이드 끝(나가기): ${w.charName} ${raidShort(w.famKey)}`);
+    if (recOn()) rec('end', { charName: w.charName, famKey: w.famKey, img: shot(f, FULL_REGION, 1200) });
     if (w.wild && isWildTarget(w.charName, w.famKey)) await finishWild(w);
     // 완료 확인창은 사람이 고를 때까지 기다리므로 박자를 막지 않게 기다리지 않는다
     else finishScheduled(w).catch(e => log('완료 처리 오류: ' + (e && e.message ? e.message : e)));
@@ -397,6 +407,12 @@
       // 진행중 창을 열고 그 [완료 처리]를 누른 것과 똑같이(같은 확인창, 취소하면 진행중 창이 남는다).
       openRaidProgressModal(t.sheetId, t.blockIndex, t.rawRaidTitle, head);
       await completeRaidBlock();
+      // 취소했으면(아직 진행중) 같은 레이드 끝 감시를 다시 건다 - 잘못 뜬 창이었으면 진짜 끝에서 다시 뜨게.
+      const after = getRaidStatusFor(t.sheetId, t.blockIndex, t.rawRaidTitle);
+      if (after && after.status === '진행중' && !endWatch) {
+        endWatch = { ...w, until: Date.now() + END_WATCH_MS, rearm: 0 };
+        log(`완료 처리 취소: ${head} - "나가기"가 사라졌다 다시 보이면 창을 다시 띄움`);
+      }
       return;
     }
     if (isRaidProgressModalOpen()) closeRaidProgressModal();
@@ -406,10 +422,13 @@
     } finally {
       hideSavingOverlay();
     }
+    // 이걸로 모든 레이드가 끝나면 서버가 바로 다음 주로 넘겨 Raid_Status 줄이 없어진다(2026-11-29 주간 마지막 세르카가
+    // "실패"로 뜬 일). 저장이 실패하면 진행중 그대로 남으므로, 진행중이 아니면 성공으로 본다.
     const done = getRaidStatusFor(t.sheetId, t.blockIndex, t.rawRaidTitle);
-    if (done && done.status === '완료') {
-      log(`자동 완료 처리: ${head} (다음 레이드 없음)`);
-      setStatus(`✓ ${head} 완료 처리함 (다음 레이드 없음)`);
+    if (!done || done.status !== '진행중') {
+      const wk = done && done.status === '완료' ? '' : ' - 이번 주 레이드가 모두 끝나 다음 주로 넘어감';
+      log(`자동 완료 처리: ${head} (다음 레이드 없음${wk})`);
+      setStatus(`✓ ${head} 완료 처리함 (다음 레이드 없음${wk})`);
     } else {
       log(`자동 완료 처리 실패: ${head}`);
       setStatus(`${head} 완료 처리 실패 - 직접 [완료 처리]를 눌러 주세요`, 'warn');
@@ -878,7 +897,7 @@
   }
 
   // ─── 관리자 기록(점검용) ───────────────────────────────────
-  // 관리자 모드로 공유하는 동안만 이 브라우저(IndexedDB)에 기록을 쌓고, [화면 공유] 옆 [기록 저장]으로 파일 하나(JSON)로 받는다
+  // 관리자 모드로 공유하는 동안만 이 브라우저(IndexedDB)에 기록을 쌓고, 공유 상태 바의 [저장]으로 파일 하나(JSON)로 받는다
   // (2026-11-28 사용자 요청 - 매번 Claude가 감시를 심는 대신 하루 끝에 파일을 읽음). 관리자 모드가 아니면 아무것도 안 쌓는다.
   // 쌓는 것: 공유 기록 줄, 상태 줄, 알림(소리), 입장 창 화면(축소) + 직전 파티창 화면 6장과 읽은 글자, ESC를 읽은 화면.
   // 화면은 이 PC 안에만 저장된다(다운로드도 이 PC). 2일 지난 기록은 공유를 시작할 때 지운다.
@@ -951,20 +970,13 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   }
 
-  // [화면 공유] 버튼 옆 [기록 저장] - 관리자 모드일 때만 보인다(이 파일은 처음 [화면 공유]를 누를 때 불러오므로 그 뒤부터).
+  // 공유 상태 바(오른쪽 아래) [기록] 왼쪽의 [저장] - 관리자 모드일 때만 보인다(2026-11-29 사용자 요청으로 헤더에서 옮김,
+  // 공유 중에만 보임). 공유 중 관리자 모드를 켜고 끌 수 있어 타이머로 맞춘다.
   function renderRecBtn() {
-    const btn = document.getElementById('raidShareRecBtn');
-    if (!recOn()) { if (btn) btn.remove(); return; }
-    const share = document.getElementById('raidShareBtn');
-    if (btn || !share) return;
-    const b = document.createElement('button');
-    b.id = 'raidShareRecBtn';
-    b.type = 'button';
-    b.className = 'flex items-center gap-1 h-8 bg-gray-800 hover:bg-gray-700 text-gray-300 hover:text-white border border-gray-700 text-xs font-semibold px-2.5 rounded-lg transition';
-    b.title = '관리자 모드로 화면 공유한 기록(최근 2일, 화면 캡처 포함)을 파일 하나로 받습니다';
-    b.textContent = '기록 저장';
-    b.onclick = () => downloadRec();
-    share.after(b);
+    const old = document.getElementById('raidShareRecBtn'); // 예전 헤더 버튼(이전 파일이 넣은 것)
+    if (old) old.remove();
+    const btn = document.getElementById('raidShareSaveBtn');
+    if (btn) btn.classList.toggle('hidden', !recOn());
   }
   // 공유를 다시 시작하면 이 파일을 새로 불러오므로 앞 타이머는 끈다
   clearInterval(window.__raidShareRecTimer);
@@ -983,6 +995,7 @@
         <span id="raidShareStatus" class="flex-1 text-gray-300 break-keep">화면 공유 중</span>
       </div>
       <div class="flex justify-end gap-1.5 px-3 pb-2">
+        <button type="button" id="raidShareSaveBtn" onclick="RaidShare.downloadRec()" title="관리자 모드로 화면 공유한 기록(최근 2일, 화면 캡처 포함)을 파일 하나로 받습니다" class="hidden px-2 py-0.5 rounded border border-gray-700 bg-gray-800 hover:bg-gray-700 text-gray-300">저장</button>
         <button type="button" onclick="RaidShare.toggleLog()" class="px-2 py-0.5 rounded border border-gray-700 bg-gray-800 hover:bg-gray-700 text-gray-300">기록</button>
         <button type="button" onclick="RaidShare.requestEsc()" title="게임 메뉴(ESC) 레이드 목록으로 이번 주 완료 체크를 맞춥니다" class="px-2 py-0.5 rounded border border-gray-700 bg-gray-800 hover:bg-gray-700 text-gray-300">ESC 읽기</button>
         <button type="button" onclick="RaidShare.stop()" class="px-2 py-0.5 rounded border border-red-800/60 bg-red-950/30 hover:bg-red-900/40 text-red-300">중지</button>
