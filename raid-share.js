@@ -19,6 +19,8 @@
   const PARTY_EVERY = 3;              // 파티창은 3박자마다
   const PARTY_RELOCATE_MIN_MS = 15000; // 파티창 다시 찾기 최소 간격(화면 전체 읽기는 1~3초 걸림)
   const PARTY_FRESH_MS = 3 * 60 * 1000;
+  const ROSTER_WATCH_MS = 30 * 1000;  // 레이드 시작 후 관리자 참여자 목록을 읽는 최대 시간
+  const INRAID_PARTY_EVERY = 1;       // 2초마다 작은 파티 목록 영역만 읽음
   const END_WATCH_MS = 90 * 60 * 1000; // 입장 창 뒤 레이드 끝("나가기")을 기다리는 최대 시간
   const PARTY_REGION_KEY = 'loa_share_party_region';
   // 입장 창은 항상 가운데라 화면 비율로 충분하다(1337~1919px 창모드 스샷 4장 기준 + 여유).
@@ -38,6 +40,8 @@
   let lastParty = null;                // { at, items, names }
   let dialogOpen = false, dialogClosedAt = 0;
   let endWatch = null;                 // { famKey, diffKey, charName, wild, until } 레이드 끝("나가기") 대기
+  let rosterWatch = null;              // { famKey, until, lastKey, stable, regions }
+  let inRaidPartyRegions = [];
   const ESC_WAIT_MS = 45000;           // [ESC 읽기] 누른 뒤 게임 메뉴를 기다리는 시간
   const ENTRY_ESC_WAIT_MS = 3 * 60 * 1000; // 입장 창에서 내 캐릭터를 못 찾았을 때 입장 뒤 ESC를 기다리는 시간
   let escRequest = null;               // { until, entry } entry = 내 캐릭터를 못 찾은 입장 창(ESC에서 이름을 읽으면 이어서 판단)
@@ -71,7 +75,7 @@
     if (tickWorker) tickWorker.terminate();
     tickWorker = null;
     if (stream) stream.getTracks().forEach(t => t.stop());
-    stream = null; video = null; endWatch = null; escRequest = null; dialogOpen = false;
+    stream = null; video = null; endWatch = null; rosterWatch = null; inRaidPartyRegions = []; escRequest = null; dialogOpen = false;
     setHeaderActive(false);
     const bar = document.getElementById('raidShareBar');
     if (bar) bar.remove();
@@ -113,10 +117,13 @@
     dialogOpen = !!dialog;
     // 입장 창에서 내 캐릭터를 못 찾았으면 입장 뒤 게임 메뉴(ESC)에서 이름을 읽는다(입장 창이 닫힌 뒤에만)
     if (!dialog && escRequest) { await scanEsc(f); return; }
-    // 레이드 끝 감시는 길어서(입장 창에서 거절했을 수도 있음) 레이드 안 화면이 안 보이면 파티창 읽기도 계속한다.
-    if (!dialog && (goldWatch || endWatch)) {
+    // 입장 창을 놓쳐도 레이드 HUD에서 감시를 복구한다. HUD 확인은 입장 전후에도 가볍게 수행한다.
+    if (!dialog) {
       const inRaid = await checkHud(f);
-      if (inRaid || goldWatch) return;
+      if (inRaid || goldWatch || endWatch) {
+        if (inRaid && rosterWatch && tickNo % INRAID_PARTY_EVERY === 0) await readInRaidParty(f, rosterWatch.famKey);
+        return;
+      }
     }
     if (!dialog && tickNo % PARTY_EVERY === 0) await readParty(f);
   }
@@ -219,7 +226,7 @@
     if (f && recOn()) rec('entry', { dialog: d, img: shot(f, FULL_REGION, 1200), party: partyShots.slice() });
     log(`입장 창: ${raidLabel}, 남은 골드 ${d.left === null ? '?' : d.left + '회'}`);
     // 관리자 모드로 화면 공유 중이면 입장 창마다 관리자 유휴 시간(1시간)을 갱신한다 - 레이드가 길거나 이어져도 안 풀리게.
-    if (isAdminModeActive()) { markAdminAction(); await applyPartyToRoster(d.famKey); }
+    if (isAdminModeActive()) markAdminAction();
     const charName = d.famKey ? findMyChar(d.famKey) : null;
     endWatch = null;
     // 앞 입장 창의 ESC 기다림은 새 입장 창으로 대신한다(싱글 모드에서 레이드를 고르며 같은 창이 여러 번 뜨면 다시 울리지 않음)
@@ -304,11 +311,22 @@
 
   // 레이드 안 왼쪽 위를 한 번 읽어 두 감시(골드 알림 / 레이드 끝)에 같이 쓴다. 레이드 안 화면(골드 줄이나 레이드 이름)이 보이면 true.
   async function checkHud(f) {
+    if (rosterWatch && Date.now() > rosterWatch.until) finishRosterWatch('30초 동안 안정된 명단을 읽지 못함');
     const hud = await readRegion(f, RAID_HUD_REGION, true);
     const lines = (hud.data && hud.data.lines) || [];
     const gold = goldFromHud(f, hud);
     if (goldWatch) checkGoldSetting(gold);
     const titleKey = lines.map(l => gameRaidKey(l.text)).find(Boolean) || null;
+    // 입장 창 OCR을 놓친 경우에도 현재 레이드의 종료 감시를 시작한다.
+    // 진행중 레이드와 내 캐릭터를 확인할 수 있을 때만 복구하므로 로비/다른 화면에서 임의로 감시하지 않는다.
+    if (titleKey && !endWatch && !goldWatch) {
+      const charName = findMyChar(titleKey);
+      if (charName) {
+        startEndWatch({ famKey: titleKey, diffKey: null }, charName);
+        log(`입장 창을 놓쳐 레이드 HUD에서 종료 감시 시작: ${charName} ${raidShort(titleKey)}`);
+      }
+    }
+    if (titleKey && isAdminModeActive() && !rosterWatch) startRosterWatch(titleKey);
     if (endWatch) await checkEnd(f, lines, titleKey);
     return !!gold || !!titleKey;
   }
@@ -316,7 +334,7 @@
   // 레이드 이름 아래 버튼만(중단하기/재시작/던전 진행/나가기). 큰 화면에서 막 클리어한 직후의 회색 "나가기"는
   // 왼쪽 위 전체를 읽을 때 뭉개지고 이 부분만 읽으면 잡힌다(1919x1079 스샷 실측).
   const RAID_BUTTON_REGION = { x: 0.035, y: 0.157, w: 0.09, h: 0.03 };
-  function hasExitText(text) { return /가기/.test((text || '').replace(/\s/g, '')); }
+  function hasExitText(text) { return /(나|낙|내)가기/.test((text || '').replace(/\s/g, '')); }
 
   function raidShort(k) { return RAID_SHORT_NAME[k] || k; }
 
@@ -326,8 +344,9 @@
   // 2초 박자로 1~2번은 잡힌다(2026-11-21 벨가 나메 종료 영상 실측, "낙가기/내가기"로도 읽혀 "가기"만 본다).
   // 위 레이드 이름도 입장 창과 같은 계열일 때만 인정한다. 입장 창에서 시작해 나가기를 보거나, 다음 입장 창이 뜨거나,
   // 1시간 반이 지나면 끝낸다. 중간 관문만 깨고 나가면 버튼이 "던전 진행"이라 끝으로 안 본다.
+  const END_CONFIRM_READS = 2;
   function startEndWatch(d, charName) {
-    endWatch = { famKey: d.famKey, diffKey: d.diffKey, charName, wild: isWildTarget(charName, d.famKey), until: Date.now() + END_WATCH_MS };
+    endWatch = { famKey: d.famKey, diffKey: d.diffKey, charName, wild: isWildTarget(charName, d.famKey), until: Date.now() + END_WATCH_MS, exitReads: 0 };
   }
 
   // 완료 확인창을 취소해서 감시를 다시 걸면(rearm) "나가기"가 연달아 3번 안 보인 뒤부터 다시 잡는다 - 취소한 그 "나가기"로
@@ -336,14 +355,17 @@
   async function checkEnd(f, lines, titleKey) {
     if (Date.now() > endWatch.until) { log(`레이드 끝 감시 그만: ${endWatch.charName} ${raidShort(endWatch.famKey)} - 시간 지남`); endWatch = null; return; }
     if (titleKey !== endWatch.famKey) return;
-    const exit = lines.some(l => hasExitText(l.text)) || hasExitText(await readRegion(f, RAID_BUTTON_REGION));
+    // 전체 HUD OCR은 보상/퀘스트 문구를 섞어 읽을 수 있으므로 종료 판정에서 제외한다.
+    // 전용 버튼 영역에서 같은 텍스트를 두 번 연속 읽어야 완료로 확정한다.
+    const exit = hasExitText(await readRegion(f, RAID_BUTTON_REGION));
     if (!endWatch) return; // 버튼을 읽는 사이 다음 입장 창 등으로 감시가 바뀌었으면 그만
     if (endWatch.rearm != null) {
       endWatch.rearm = exit ? 0 : endWatch.rearm + 1;
       if (endWatch.rearm >= END_REARM_CLEAR) { delete endWatch.rearm; log(`레이드 끝 감시 다시 켬: ${endWatch.charName} ${raidShort(endWatch.famKey)}`); }
       return;
     }
-    if (!exit) return;
+    endWatch.exitReads = exit ? endWatch.exitReads + 1 : 0;
+    if (endWatch.exitReads < END_CONFIRM_READS) return;
     const w = endWatch;
     endWatch = null;
     log(`레이드 끝(나가기): ${w.charName} ${raidShort(w.famKey)}`);
@@ -654,7 +676,82 @@
     }).filter(Boolean);
   }
 
-  // ─── 파티창 ──────────────────────────────────────────────
+  // ─── 입장 전 모집 파티창 / 레이드 안 파티 목록 ──────────────
+  function startRosterWatch(famKey) {
+    if (!isAdminModeActive() || !famKey) return;
+    if (rosterWatch && rosterWatch.famKey === famKey) return;
+    rosterWatch = { famKey, until: Date.now() + ROSTER_WATCH_MS, lastKey: '', stable: 0 };
+    inRaidPartyRegions = [];
+    log(`레이드 시작 후 참여자 목록 읽기 시작: ${raidShort(famKey)} (최대 30초)`);
+  }
+
+  function finishRosterWatch(reason) {
+    if (!rosterWatch) return;
+    log(`레이드 안 참여자 목록 읽기 종료: ${reason}`);
+    rosterWatch = null;
+    inRaidPartyRegions = [];
+  }
+
+  function lineBox(line) {
+    const bs = (line.words || []).map(w => w.bbox).filter(Boolean);
+    if (!bs.length) return null;
+    return { x0: Math.min(...bs.map(b => b.x0)), x1: Math.max(...bs.map(b => b.x1)), y0: Math.min(...bs.map(b => b.y0)), y1: Math.max(...bs.map(b => b.y1)) };
+  }
+
+  // 레이드 안 "1번 파티"·"2번 파티" 제목을 찾아 각 파티 목록 영역을 만든다.
+  // 사용자가 HUD를 옮겨도 제목을 기준으로 다시 찾으며, 이후 30초 동안은 작은 영역만 읽는다.
+  async function locateInRaidParties(f) {
+    const { data, scale } = await readFull(f);
+    const W = f.width * scale, H = f.height * scale;
+    const found = [];
+    for (const l of (data.lines || [])) {
+      const compact = (l.text || '').replace(/\s/g, '');
+      const m = compact.match(/([12])번파티/);
+      const b = lineBox(l);
+      if (!m || !b || found.some(x => x.partyNo === +m[1])) continue;
+      const rowH = Math.max(18 * scale, (b.y1 - b.y0) * 1.8);
+      const width = Math.max((b.x1 - b.x0) * 4.5, W * 0.105);
+      const x0 = Math.max(0, b.x0 - W * 0.008);
+      const y0 = Math.max(0, b.y0 - H * 0.004);
+      const x1 = Math.min(W, x0 + width);
+      const y1 = Math.min(H, y0 + rowH * 6);
+      found.push({ partyNo: +m[1], region: { x: x0 / W, y: y0 / H, w: (x1 - x0) / W, h: (y1 - y0) / H } });
+    }
+    found.sort((a, b) => a.partyNo - b.partyNo);
+    inRaidPartyRegions = found;
+    if (found.length) log(`레이드 안 파티 목록 위치 확인: ${found.map(x => `${x.partyNo}번`).join(', ')}`);
+    return found.length > 0;
+  }
+
+  async function readInRaidParty(f, famKey) {
+    if (!rosterWatch || rosterWatch.famKey !== famKey) return;
+    if (Date.now() > rosterWatch.until) { finishRosterWatch('30초 동안 안정된 명단을 읽지 못함'); return; }
+    if (!inRaidPartyRegions.length && !(await locateInRaidParties(f))) return;
+    const targets = inProgressTargets().filter(t => !famKey || t.famKey === famKey);
+    const rosterNames = targets.flatMap(t => t.slots.map(s => s.name).concat(t.block.slots.map(s => s.name))).filter(Boolean);
+    const allItems = [];
+    for (const p of inRaidPartyRegions) {
+      const text = await readRegion(f, p.region);
+      if (!text) continue;
+      const tokens = trimTokensToPoolNames(splitScreenOcrTokens(text.split('\n').map(t => ({ text: t, words: [] }))));
+      const items = matchScreenOcrTokens(tokens, rosterNames);
+      resolveAmbiguousByRoster(items, rosterNames);
+      allItems.push(...items);
+      if (recOn()) partyShots.push({ t: new Date().toLocaleTimeString('ko-KR', { hour12: false }), source: `raid-party-${p.partyNo}`, text, items: items.map(it => `${it.text} → ${it.choice === null ? '?' : it.choice === SCREEN_OCR_SKIP ? '(제외)' : it.candidates[it.choice]}`), img: shot(f, p.region, 600) });
+    }
+    if (recOn() && partyShots.length > PARTY_SHOTS_MAX) partyShots.splice(0, partyShots.length - PARTY_SHOTS_MAX);
+    if (!allItems.length) return;
+    const names = Array.from(new Set(allItems.filter(it => it.choice !== null && it.choice !== SCREEN_OCR_SKIP).map(it => it.candidates[it.choice])));
+    const key = allItems.map(it => `${it.text}:${it.choice === null ? '?' : it.choice === SCREEN_OCR_SKIP ? '-' : it.candidates[it.choice]}`).sort().join('|');
+    lastParty = { at: Date.now(), items: allItems, names, source: 'inRaid' };
+    if (key === rosterWatch.lastKey) rosterWatch.stable++; else { rosterWatch.lastKey = key; rosterWatch.stable = 1; }
+    log(`레이드 안 참여자 읽음: ${names.join(', ')} (${rosterWatch.stable}/2)`);
+    if (rosterWatch.stable >= 2) {
+      await applyPartyToRoster(famKey);
+      finishRosterWatch('명단 2회 연속 일치');
+    }
+  }
+
   async function readParty(f) {
     const text = await readRegion(f, partyRegion);
     if (!/모집|파티/.test(text)) {
@@ -737,7 +834,8 @@
     return { ...DEFAULT_PARTY_REGION };
   }
 
-  // 입장 직전(입장 창이 뜬 순간) 마지막으로 읽은 파티 인원으로 진행중 레이드 참여 캐릭터를 바꾼다(관리자 모드).
+  // 레이드 안에서 확정한 참여 인원으로 진행중 레이드 참여 캐릭터를 바꾼다(관리자 모드).
+  // 모집 파티창에서 직접 호출할 수도 있지만, 기본 경로는 레이드 시작 후 파티 목록이다.
   // 모든 이름이 정확히 일치할 때만 저장하고, 비슷한 이름이 섞이면 알리기만 한다. 규칙은 [인원 변경]과 같다.
   async function applyPartyToRoster(famKey) {
     if (!lastParty || Date.now() - lastParty.at > PARTY_FRESH_MS) { log('인원 자동 변경 안 함: 최근 3분 안에 읽은 파티 정보가 없음'); return; }
