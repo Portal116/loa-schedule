@@ -360,8 +360,8 @@
   const END_REARM_CLEAR = 3;
   async function checkEnd(f, lines, titleKey) {
     if (Date.now() > endWatch.until) { log(`레이드 끝 감시 그만: ${endWatch.charName} ${raidShort(endWatch.famKey)} - 시간 지남`); endWatch = null; return; }
-    if (titleKey !== endWatch.famKey) return;
     // 전체 HUD OCR은 보상/퀘스트 문구를 섞어 읽을 수 있으므로 종료 판정에서 제외한다.
+    // 이미 입장·레이드 시작을 확인한 뒤에는 제목 OCR이 잠깐 흔들려도 전용 버튼 영역은 계속 읽는다.
     // 전용 버튼 영역에서 같은 텍스트를 두 번 연속 읽어야 완료로 확정한다.
     const exit = hasExitText(await readRegion(f, RAID_BUTTON_REGION));
     if (!endWatch) return; // 버튼을 읽는 사이 다음 입장 창 등으로 감시가 바뀌었으면 그만
@@ -688,7 +688,7 @@
     if (rosterWatch && rosterWatch.famKey === famKey) return;
     if (rosterAttemptToken === raidSessionToken) return;
     rosterAttemptToken = raidSessionToken;
-    rosterWatch = { famKey, until: Date.now() + ROSTER_WATCH_MS, lastKey: '', stable: 0, attempts: 0 };
+    rosterWatch = { famKey, until: Date.now() + ROSTER_WATCH_MS, lastKey: '', stable: 0, attempts: 0, seenNames: Object.create(null) };
     inRaidPartyRegions = [];
     log(`레이드 시작 후 참여자 목록 읽기 시작: ${raidShort(famKey)} (최대 30초)`);
   }
@@ -756,13 +756,18 @@
     if (recOn() && partyShots.length > PARTY_SHOTS_MAX) partyShots.splice(0, partyShots.length - PARTY_SHOTS_MAX);
     if (!allItems.length) return;
     const names = Array.from(new Set(allItems.filter(it => it.choice !== null && it.choice !== SCREEN_OCR_SKIP).map(it => it.candidates[it.choice])));
+    names.forEach(name => { rosterWatch.seenNames[name] = (rosterWatch.seenNames[name] || 0) + 1; });
+    const expectedNames = Array.from(new Set(rosterNames));
+    const accumulatedNames = expectedNames.length
+      ? expectedNames.filter(name => rosterWatch.seenNames[name])
+      : Object.keys(rosterWatch.seenNames);
     const key = allItems.map(it => `${it.text}:${it.choice === null ? '?' : it.choice === SCREEN_OCR_SKIP ? '-' : it.candidates[it.choice]}`).sort().join('|');
-    lastParty = { at: Date.now(), items: allItems, names, source: 'inRaid' };
+    lastParty = { at: Date.now(), items: allItems, names: accumulatedNames, source: 'inRaid' };
     if (key === rosterWatch.lastKey) rosterWatch.stable++; else { rosterWatch.lastKey = key; rosterWatch.stable = 1; }
-    log(`레이드 안 참여자 읽음: ${names.join(', ')} (${rosterWatch.stable}/2)`);
-    if (rosterWatch.stable >= 2) {
+    log(`레이드 안 참여자 읽음: ${names.join(', ')} (누적 ${accumulatedNames.length}/${expectedNames.length || '?'})`);
+    if (expectedNames.length > 0 && accumulatedNames.length >= expectedNames.length) {
       await applyPartyToRoster(famKey);
-      finishRosterWatch('명단 2회 연속 일치');
+      finishRosterWatch('30초 내 참여자 누적 확인');
     }
   }
 
