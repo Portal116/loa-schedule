@@ -688,7 +688,7 @@
     if (rosterWatch && rosterWatch.famKey === famKey) return;
     if (rosterAttemptToken === raidSessionToken) return;
     rosterAttemptToken = raidSessionToken;
-    rosterWatch = { famKey, until: Date.now() + ROSTER_WATCH_MS, lastKey: '', stable: 0 };
+    rosterWatch = { famKey, until: Date.now() + ROSTER_WATCH_MS, lastKey: '', stable: 0, attempts: 0 };
     inRaidPartyRegions = [];
     log(`레이드 시작 후 참여자 목록 읽기 시작: ${raidShort(famKey)} (최대 30초)`);
   }
@@ -734,12 +734,18 @@
   async function readInRaidParty(f, famKey) {
     if (!rosterWatch || rosterWatch.famKey !== famKey) return;
     if (Date.now() > rosterWatch.until) { finishRosterWatch('30초 동안 안정된 명단을 읽지 못함'); return; }
-    if (!inRaidPartyRegions.length && !(await locateInRaidParties(f))) return;
+    rosterWatch.attempts++;
+    const attempt = rosterWatch.attempts;
+    if (!inRaidPartyRegions.length && !(await locateInRaidParties(f))) {
+      if (recOn()) rec('roster-attempt', { famKey, attempt, located: false, img: attempt === 1 ? shot(f, FULL_REGION, 900) : undefined });
+      return;
+    }
     const targets = inProgressTargets().filter(t => !famKey || t.famKey === famKey);
     const rosterNames = targets.flatMap(t => t.slots.map(s => s.name).concat(t.block.slots.map(s => s.name))).filter(Boolean);
     const allItems = [];
     for (const p of inRaidPartyRegions) {
       const text = await readRegion(f, p.region);
+      if (recOn()) rec('roster-attempt', { famKey, attempt, partyNo: p.partyNo, located: true, text, img: shot(f, p.region, 600) });
       if (!text) continue;
       const tokens = trimTokensToPoolNames(splitScreenOcrTokens(text.split('\n').map(t => ({ text: t, words: [] }))));
       const items = matchScreenOcrTokens(tokens, rosterNames);
