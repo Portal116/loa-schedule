@@ -3511,6 +3511,7 @@
     let screenOcrBusy = false;
     let screenOcrPreviewUrl = '';
     let screenOcrReAdded = new Set();  // 인식 안 된 기존 참여캐릭 중 [빠짐] 칩을 눌러 다시 넣은 이름
+    let screenOcrShareReview = false;
 
     function loadScreenOcrWorker() {
       if (!screenOcrWorkerPromise) {
@@ -3549,8 +3550,9 @@
     }
 
     // 화면 공유가 읽은 파티 인원을 캡처 없이 바로 이 창에 채워 연다(raid-share에서 호출). 진행중 모달이 닫혀 있어도 대상 레이드를 지정한다.
-    function openScreenOcrFromShare(items, target) {
+    function openScreenOcrFromShare(items, target, reason) {
       if (!target || !target.block) return;
+      screenOcrShareReview = true;
       activeProgressTarget = { sheetId: target.sheetId, blockIndex: target.blockIndex, rawRaidTitle: target.rawRaidTitle, displayTitle: target.block.title };
       screenOcrItems = items.map(it => ({ text: it.text, conf: it.conf, candidates: it.candidates.slice(), choice: it.choice }));
       screenOcrReAdded = new Set();
@@ -3558,14 +3560,16 @@
       preview.classList.add('hidden');
       preview.removeAttribute('src');
       const unsure = screenOcrItems.filter(it => it.choice === null).length;
-      setScreenOcrStatus(`화면 공유로 읽은 파티 인원입니다 (${screenOcrItems.length}명)` +
-        (unsure ? ` - 비슷한 이름이 있는 ${unsure}명은 맞는 캐릭터를 직접 골라 주세요.` : ' - 확인 후 [인원 변경 창에서 확인]을 눌러 주세요.'));
+      const detail = unsure ? `확인이 필요한 ${unsure}명은 맞는 캐릭터를 직접 골라 주세요.`
+        : '누락된 인원을 확인한 뒤 [인원 변경 창에서 확인]을 눌러 주세요.';
+      setScreenOcrStatus(`${reason || `화면 공유로 읽은 파티 인원입니다 (${screenOcrItems.length}명)`}. ${detail}`);
       renderScreenOcrResult();
       document.getElementById('screenOcrModal').classList.remove('hidden');
       drawIcons();
     }
 
     function closeScreenOcrModal() {
+      screenOcrShareReview = false;
       document.getElementById('screenOcrModal').classList.add('hidden');
       // 진행중 모달 없이 화면 공유가 직접 연 경우, 닫으면 대상 지정도 풀어 둔다(진행중 모달이 열려 있으면 그쪽 것이라 그대로).
       if (!isRaidProgressModalOpen()) activeProgressTarget = null;
@@ -3739,7 +3743,7 @@
       // 지금 참여캐릭과 비교 - 인식 결과로 통째로 바뀌므로(기존 명단은 안 남김) 인식 안 된 기존 인원을 칩으로 보여 주고,
       // 누르면 다시 넣는다(이름을 아예 못 읽은 경우 대비).
       const { picked, missing, allCurrentPicked } = getScreenOcrSelection();
-      if (screenOcrItems.length && !screenOcrBusy) {
+      if ((screenOcrItems.length || screenOcrShareReview) && !screenOcrBusy) {
         box.innerHTML += missing.length ? `
           <div class="pt-2">
             <p class="text-[11px] text-red-400 mb-1">빠짐 - 인식 안 된 기존 인원은 누르면 다시 넣습니다</p>
