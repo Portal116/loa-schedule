@@ -41,6 +41,8 @@
   let dialogOpen = false, dialogClosedAt = 0;
   let endWatch = null;                 // { famKey, diffKey, charName, wild, until } 레이드 끝("나가기") 대기
   let rosterWatch = null;              // { famKey, until, lastKey, stable, regions }
+  let raidSessionToken = 0;            // 같은 레이드에서 참여자 OCR을 한 번만 시도하기 위한 세션 번호
+  let rosterAttemptToken = -1;         // 30초 만료 후 같은 레이드에서 재시작하지 않음
   let inRaidPartyRegions = [];
   const ESC_WAIT_MS = 45000;           // [ESC 읽기] 누른 뒤 게임 메뉴를 기다리는 시간
   const ENTRY_ESC_WAIT_MS = 3 * 60 * 1000; // 입장 창에서 내 캐릭터를 못 찾았을 때 입장 뒤 ESC를 기다리는 시간
@@ -229,6 +231,8 @@
     if (isAdminModeActive()) markAdminAction();
     const charName = d.famKey ? findMyChar(d.famKey) : null;
     endWatch = null;
+    raidSessionToken++;
+    rosterAttemptToken = -1;
     // 앞 입장 창의 ESC 기다림은 새 입장 창으로 대신한다(싱글 모드에서 레이드를 고르며 같은 창이 여러 번 뜨면 다시 울리지 않음)
     const prev = escRequest && escRequest.entry;
     if (prev) escRequest = null;
@@ -322,6 +326,8 @@
     if (titleKey && !endWatch && !goldWatch) {
       const charName = findMyChar(titleKey);
       if (charName) {
+        raidSessionToken++;
+        rosterAttemptToken = -1;
         startEndWatch({ famKey: titleKey, diffKey: null }, charName);
         log(`입장 창을 놓쳐 레이드 HUD에서 종료 감시 시작: ${charName} ${raidShort(titleKey)}`);
       }
@@ -680,6 +686,8 @@
   function startRosterWatch(famKey) {
     if (!isAdminModeActive() || !famKey) return;
     if (rosterWatch && rosterWatch.famKey === famKey) return;
+    if (rosterAttemptToken === raidSessionToken) return;
+    rosterAttemptToken = raidSessionToken;
     rosterWatch = { famKey, until: Date.now() + ROSTER_WATCH_MS, lastKey: '', stable: 0 };
     inRaidPartyRegions = [];
     log(`레이드 시작 후 참여자 목록 읽기 시작: ${raidShort(famKey)} (최대 30초)`);
