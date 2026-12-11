@@ -20,12 +20,11 @@
   const PARTY_RELOCATE_MIN_MS = 15000; // 파티창 다시 찾기 최소 간격(화면 전체 읽기는 1~3초 걸림)
   const PARTY_FRESH_MS = 3 * 60 * 1000;
   const ROSTER_WATCH_MS = 30 * 1000;  // 레이드 시작 후 관리자 참여자 목록을 읽는 최대 시간
-  // 관리자 화면(1720×963) 기준. 펼친 오른쪽 목록도 왼쪽과 같은 크기로 가정한다.
-  // 두 영역은 제목과 왼쪽 번호/왕관을 최대한 빼고 캐릭터명 네 줄만 읽는다.
-  const INRAID_PARTY_SIZE = { w: 165 / 1720, h: 92 / 963 };
+  // 관리자의 이름 표시가 켜진 게임 화면 기준. 오른쪽 목록은 1756×987 실측으로,
+  // 미니맵 아래에 있고 왼쪽보다 줄 간격이 넓다. 제목, 번호, 직업 아이콘은 제외한다.
   const INRAID_PARTIES = [
-    { side: 'left', region: { x: 28 / 1720, y: 322 / 963, ...INRAID_PARTY_SIZE } },
-    { side: 'right', region: { x: 1260 / 1720, y: 28 / 963, ...INRAID_PARTY_SIZE } }
+    { side: 'left', region: { x: 28 / 1720, y: 322 / 963, w: 165 / 1720, h: 92 / 963 } },
+    { side: 'right', region: { x: 1587 / 1756, y: 303 / 987, w: 163 / 1756, h: 108 / 987 } }
   ];
   const ROSTER_NAME_READS = 2;
   const END_WATCH_MS = 90 * 60 * 1000; // 입장 창 뒤 레이드 끝("나가기")을 기다리는 최대 시간
