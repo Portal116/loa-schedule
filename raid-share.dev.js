@@ -22,10 +22,10 @@
   const ROSTER_WATCH_MS = 30 * 1000;  // 레이드 시작 후 관리자 참여자 목록을 읽는 최대 시간
   // 관리자 화면(1720×963) 기준. 펼친 오른쪽 목록도 왼쪽과 같은 크기로 가정한다.
   // 두 영역은 제목과 왼쪽 번호/왕관을 최대한 빼고 캐릭터명 네 줄만 읽는다.
-  const INRAID_PARTY_SIZE = { w: 172 / 1720, h: 96 / 963 };
+  const INRAID_PARTY_SIZE = { w: 165 / 1720, h: 92 / 963 };
   const INRAID_PARTIES = [
-    { side: 'left', region: { x: 26 / 1720, y: 321 / 963, ...INRAID_PARTY_SIZE } },
-    { side: 'right', region: { x: 1258 / 1720, y: 27 / 963, ...INRAID_PARTY_SIZE } }
+    { side: 'left', region: { x: 28 / 1720, y: 322 / 963, ...INRAID_PARTY_SIZE } },
+    { side: 'right', region: { x: 1260 / 1720, y: 28 / 963, ...INRAID_PARTY_SIZE } }
   ];
   const ROSTER_NAME_READS = 2;
   const END_WATCH_MS = 90 * 60 * 1000; // 입장 창 뒤 레이드 끝("나가기")을 기다리는 최대 시간
@@ -46,6 +46,8 @@
   let partyRegion = loadPartyRegion(), partyMiss = 0, lastLocateAt = 0;
   let lastParty = null;                // { at, items, names }
   let dialogOpen = false, dialogClosedAt = 0;
+  let lastEntrySample = -Infinity;
+  let captureLayout = null;
   let endWatch = null;                 // { famKey, diffKey, charName, wild, until } 레이드 끝("나가기") 대기
   let nextSoloCharacter = null;        // 입장 전 선택한 캐릭터. 다음 레이드가 잡히면 소모한다.
   let completedRaidFamily = null;      // 클리어 화면에서 제목이 계속 보여도 같은 감시를 다시 시작하지 않는다.
@@ -88,6 +90,8 @@
     stream = null; video = null; endWatch = null; rosterWatch = null; escRequest = null; dialogOpen = false;
     goldWatch = null;
     nextSoloCharacter = null;
+    captureLayout = null;
+    lastEntrySample = -Infinity;
     completedRaidFamily = null;
     rosterEntry = null;
     rosterAttempted.clear();
@@ -124,8 +128,14 @@
   // 한 프레임 처리(시험 때는 스샷 캔버스를 바로 넣을 수 있게 분리).
   async function processFrame(f) {
     if (escRequest && Date.now() > escRequest.until) escTimeout();
-    const dialogText = await readRegion(f, DIALOG_REGION);
+    const dialogRegion = gameRegion(f, DIALOG_REGION);
+    const dialogText = await readRegion(f, dialogRegion);
     const dialog = parseDialog(dialogText);
+    if (!dialog && recOn() && Date.now() - lastEntrySample >= 15000 &&
+        /입장|골드보상|하시겠습니까/.test(dialogText.replace(/\s/g, ''))) {
+      lastEntrySample = Date.now();
+      rec('entry-candidate', { text: dialogText, region: dialogRegion, img: shot(f, dialogRegion, 450) });
+    }
     if (dialog && !dialogOpen) await onEntryDialog(dialog, f);
     if (!dialog && dialogOpen) dialogClosedAt = Date.now();
     dialogOpen = !!dialog;
@@ -146,6 +156,31 @@
   }
 
   // ─── 영역 읽기 ───────────────────────────────────────────
+  // 16:9 게임 창 공유에는 Windows 제목줄이 함께 잡힐 수 있다. 예상 높이와
+  // 상단의 단색 띠, 그 아래 게임 화면으로 바뀌는 경계가 모두 맞을 때만 제외한다.
+  function gameRegion(f, r) {
+    if (!captureLayout || captureLayout.width !== f.width || captureLayout.height !== f.height) {
+      const extra = Math.round(f.height - f.width * 9 / 16);
+      let top = 0;
+      if (extra >= 12 && extra <= 64) {
+        const pixels = f.getContext('2d').getImageData(0, 0, f.width, extra + 5).data;
+        const at = (x, y) => (y * f.width + x) * 4;
+        const delta = (a, b) => Math.max(...[0, 1, 2].map(c => Math.abs(pixels[a + c] - pixels[b + c])));
+        const reference = at(Math.floor(f.width / 2), Math.floor(extra / 2));
+        let edges = 0;
+        for (const pos of [0.3, 0.45, 0.6, 0.75]) {
+          const x = Math.floor(f.width * pos);
+          if (delta(reference, at(x, Math.floor(extra / 3))) <= 10 &&
+              delta(reference, at(x, extra - 4)) <= 10 && delta(reference, at(x, extra + 3)) >= 20) edges++;
+        }
+        if (edges >= 3) top = extra;
+      }
+      captureLayout = { width: f.width, height: f.height, top };
+    }
+    const offset = captureLayout.top / f.height;
+    return { x: r.x, y: offset + r.y * (1 - offset), w: r.w, h: r.h * (1 - offset) };
+  }
+
   // 어두운 바탕 밝은 글자 → 흰 바탕 검은 글자, 작은 영역은 키운다(긴 변 1200px 정도면 충분하고 빠르다).
   async function readRegion(f, r, withData) {
     const sx = Math.round(r.x * f.width), sy = Math.round(r.y * f.height);
@@ -200,15 +235,18 @@
   // 골드 남음: "(엔드 콘텐츠 골드 보상 3회 남음)", 다 받음: "엔드 콘텐츠 골드 보상 횟수 모두 소진".
   // 레이드 줄: "4막 : 파멸의 성채 - [싱글 모드]", "죽음의 계율자, 벨가르딘 - [나이트메어]".
   function parseDialog(text) {
-    if (!/입장/.test(text) || !/골드\s*보상/.test(text)) return null;
-    const exhausted = /모두\s*소진/.test(text);
-    const lm = text.match(/골드\s*보상\s*([0-9])\s*회\s*남/);
+    const compact = text.replace(/\s/g, '');
+    const exhausted = compact.includes('모두소진');
+    const lm = compact.match(/골드보상([0-3])회남/);
     const rm = text.match(/^(.*\S)\s*-\s*\[([^\]]+)\]/m);
     // 이름 앞에 배경 글자가 섞여 읽히는 경우("}드 빈      죽음의 계율자, …")가 있어 큰 공백 뒤 마지막 덩어리만 쓴다.
     const raidName = rm ? rm[1].split(/\s{3,}/).pop().replace(/^[^0-9A-Za-z가-힣]+/, '').trim() : '';
     const diffText = rm ? rm[2].trim() : '';
     // 성당은 단계마다 게임 안 이름이 다르다(예: 구원의 종탑). 이름을 못 알아보면 "N단계"로 성당을 추정한다.
     const famKey = gameRaidKey(raidName) || (/\d\s*단계/.test(diffText) ? 'cathedral' : null);
+    // 골드 줄 OCR이 깨져도 레이드/난이도 줄과 입장 질문이 같이 보이면 감시를 시작한다.
+    if (!(compact.includes('입장') && compact.includes('골드보상')) &&
+        !(famKey && rm && compact.includes('입장하시겠습니까'))) return null;
     return {
       raidName,
       famKey,
@@ -406,15 +444,21 @@
       renderSoloPicker();
       return;
     }
-    if (w.mode && (!w.inRaid || (titleKey && titleKey !== w.famKey))) {
+    if ((w.mode && !w.inRaid) || (titleKey && titleKey !== w.famKey)) {
       w.exitReads = 0;
       return;
     }
     // 전체 HUD OCR은 보상/퀘스트 문구를 섞어 읽을 수 있으므로 종료 판정에서 제외한다.
     // 이미 입장·레이드 시작을 확인한 뒤에는 제목 OCR이 잠깐 흔들려도 전용 버튼 영역은 계속 읽는다.
     // 전용 버튼 영역에서 같은 텍스트를 두 번 연속 읽어야 완료로 확정한다.
-    const exit = hasExitText(await readRegion(f, RAID_BUTTON_REGION));
+    const region = gameRegion(f, RAID_BUTTON_REGION);
+    const text = await readRegion(f, region);
     if (endWatch !== w) return;
+    const exit = hasExitText(text);
+    if (recOn() && ((!w.exitReads && exit && w.rearm == null) || !w.lastSampleAt || Date.now() - w.lastSampleAt >= 60000)) {
+      w.lastSampleAt = Date.now();
+      rec('end-button', { famKey: w.famKey, titleKey, text, exit, region, img: shot(f, region, 300) });
+    }
     if (endWatch.rearm != null) {
       endWatch.rearm = exit ? 0 : endWatch.rearm + 1;
       if (endWatch.rearm >= END_REARM_CLEAR) { delete endWatch.rearm; log(`레이드 끝 감시 다시 켬: ${endWatch.charName} ${raidShort(endWatch.famKey)}`); }
@@ -897,6 +941,68 @@
     return rows;
   }
 
+  // 체력바는 빨강과 흰색이 섞이고 이름 획에는 어두운 테두리가 있다.
+  // 원본 해상도에서 밝은 획과 주변의 명암 차이를 뽑아 네 줄을 한 번에 OCR한다.
+  async function readPartyNames(f, region, useOutline) {
+    const sw = Math.round(region.w * f.width), sh = Math.round(region.h * f.height);
+    const c = document.createElement('canvas');
+    c.width = sw; c.height = sh;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(f, Math.round(region.x * f.width), Math.round(region.y * f.height), sw, sh, 0, 0, sw, sh);
+    const pixels = g.getImageData(0, 0, sw, sh);
+    const p = pixels.data, brightness = new Uint8Array(sw * sh);
+    for (let i = 0; i < brightness.length; i++) {
+      const k = i * 4;
+      brightness[i] = Math.min(p[k], p[k + 1], p[k + 2]);
+    }
+    const radius = Math.max(1, Math.round(sh / 48));
+    // 이름 끝의 빈 칸 뒤에는 흰 체력바나 효과만 있다. 같은 높이의 이웃 픽셀과
+    // 비교해 글자가 끝나는 열을 찾으면 이것들이 이름 뒤의 글자로 섞이지 않는다.
+    const rowEnds = Array.from({ length: 4 }, (_, row) => {
+      const firstY = Math.round((row + 0.22) * sh / 4);
+      const lastY = Math.round((row + 0.75) * sh / 4);
+      let lastStroke = -1;
+      for (let x = 1; x < sw; x++) {
+        for (let y = firstY; y < lastY; y++) {
+          const i = y * sw + x;
+          if (Math.max(brightness[i], brightness[i - 1]) > 90 && Math.abs(brightness[i] - brightness[i - 1]) > 32) {
+            lastStroke = x;
+            break;
+          }
+        }
+        if (lastStroke >= 0 && x - lastStroke >= radius * 4) return x;
+      }
+      return sw;
+    });
+    for (let y = 0; y < sh; y++) {
+      const row = 4 * (y + 0.5) / sh, phase = row % 1;
+      for (let x = 0; x < sw; x++) {
+        const i = y * sw + x, light = brightness[i];
+        let ink = 0;
+        if (x < rowEnds[Math.floor(row)] && phase > 0.08 && phase < 0.87 && light > 72) {
+          ink = Math.max(0, Math.min(255, (light - 75) * 1.8));
+          if (useOutline) {
+            const left = Math.max(0, x - radius), right = Math.min(sw - 1, x + radius);
+            const above = Math.max(0, y - radius) * sw, below = Math.min(sh - 1, y + radius) * sw;
+            const dark = Math.min(brightness[y * sw + left], brightness[y * sw + right],
+              brightness[above + x], brightness[below + x], brightness[below + right]);
+            ink = Math.min(255, Math.max(0, light - dark - 25) * 2);
+          }
+        }
+        const k = i * 4;
+        p[k] = p[k + 1] = p[k + 2] = 255 - ink;
+      }
+    }
+    g.putImageData(pixels, 0, 0);
+    const scale = 4;
+    const enlarged = document.createElement('canvas');
+    enlarged.width = sw * scale; enlarged.height = sh * scale;
+    enlarged.getContext('2d').drawImage(c, 0, 0, enlarged.width, enlarged.height);
+    const worker = await loadScreenOcrWorker();
+    const { data } = await worker.recognize(enlarged);
+    return { text: data.text, data, scale };
+  }
+
   async function readInRaidParty(f) {
     const watch = rosterWatch;
     if (!isAdminModeActive()) { finishRosterWatch('관리자 모드 종료'); return; }
@@ -906,14 +1012,17 @@
     const poolNames = new Set(characterPoolData.map(c => c.name));
     for (const [i, party] of parties.entries()) {
       if (Date.now() >= watch.until) break;
-      const ocr = await readRegion(f, party.region, true);
+      const region = gameRegion(f, party.region);
+      // 체력바 색과 효과에 대응해 기존 박자 안에서 두 방식을 번갈아 사용한다.
+      const useOutline = attempt % 2 === 0;
+      const ocr = await readPartyNames(f, region, useOutline);
       if (rosterWatch !== watch) return;
       if (!isAdminModeActive()) { finishRosterWatch('관리자 모드 종료'); return; }
-      const matches = readPartyRowNames(ocr, Math.round(party.region.h * f.height), poolNames);
+      const matches = readPartyRowNames(ocr, Math.round(region.h * f.height), poolNames);
       if (recOn()) {
         rec('roster-attempt', {
-          famKey, attempt, side: party.side, region: party.region, frameWidth: f.width, frameHeight: f.height,
-          text: ocr.text, matches: matches.map(row => row.names), img: shot(f, party.region, 600)
+          famKey, attempt, side: party.side, region, frameWidth: f.width, frameHeight: f.height,
+          useOutline, text: ocr.text, matches: matches.map(row => row.names), img: shot(f, region, 600)
         });
       }
       if (Date.now() >= watch.until) break;
