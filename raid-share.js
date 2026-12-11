@@ -50,7 +50,7 @@
   let captureLayout = null;
   let endWatch = null;                 // { famKey, diffKey, charName, wild, until } 레이드 끝("나가기") 대기
   let nextSoloCharacter = null;        // 입장 전 선택한 캐릭터. 다음 레이드가 잡히면 소모한다.
-  let completedRaidFamily = null;      // 클리어 화면에서 제목이 계속 보여도 같은 감시를 다시 시작하지 않는다.
+  let completedRaid = null;            // 완료 화면이 남아 있는 동안 같은 종료를 다시 처리하지 않는다.
   let rosterWatch = null;
   let rosterEntry = null;
   const rosterAttempted = new Set();   // 입장 창이 새로 뜨기 전까지 같은 레이드 재시도 금지
@@ -92,7 +92,7 @@
     nextSoloCharacter = null;
     captureLayout = null;
     lastEntrySample = -Infinity;
-    completedRaidFamily = null;
+    completedRaid = null;
     rosterEntry = null;
     rosterAttempted.clear();
     setHeaderActive(false);
@@ -289,7 +289,7 @@
       finishRosterWatch('새 입장 창 확인');
       rosterEntry = d;
       rosterAttempted.clear();
-      completedRaidFamily = null;
+      completedRaid = null;
     }
     if (!admin) {
       if (newEntry) beginNonAdminRaid(d, false);
@@ -392,7 +392,7 @@
     const titleKey = lines.map(l => gameRaidKey(l.text)).find(Boolean) || null;
     // 입장 창 OCR을 놓친 경우에도 현재 레이드의 종료 감시를 시작한다.
     // 진행중 레이드와 내 캐릭터를 확인할 수 있을 때만 복구하므로 로비/다른 화면에서 임의로 감시하지 않는다.
-    if (titleKey && titleKey !== completedRaidFamily && !endWatch && !goldWatch) {
+    if (titleKey && !endWatch && !goldWatch && await canRecoverEndWatch(f, titleKey)) {
       if (!isAdminModeActive()) {
         const diffKey = lines.map(l => gameDiffKey(l.text)).find(Boolean) || null;
         beginNonAdminRaid({ famKey: titleKey, raidName: raidShort(titleKey), diffKey, diffText: '', left: null }, true);
@@ -408,7 +408,7 @@
       endWatch.inRaid = true;
       endWatch.goldEditable = !!gold;
     }
-    if (endWatch) await checkEnd(f, lines, titleKey);
+    if (endWatch) await checkEnd(f, titleKey);
     if (titleKey && !gold && !rosterWatch) startRosterWatch(titleKey);
     if (rosterWatch && (!titleKey || titleKey === rosterWatch.famKey)) await readInRaidParty(f);
     return !!gold || !!titleKey;
@@ -418,6 +418,19 @@
   // 왼쪽 위 전체를 읽을 때 뭉개지고 이 부분만 읽으면 잡힌다(1919x1079 스샷 실측).
   const RAID_BUTTON_REGION = { x: 0.035, y: 0.157, w: 0.09, h: 0.03 };
   function hasExitText(text) { return /(나|낙|내)가기/.test((text || '').replace(/\s/g, '')); }
+  function hasRaidProgressButton(text) { return /^(중단하기|재시작|던전진행)$/.test(text.replace(/[^가-힣]/g, '')); }
+
+  async function canRecoverEndWatch(f, titleKey) {
+    const completed = completedRaid;
+    if (!completed || completed.famKey !== titleKey) return true;
+    // 같은 레이드에 다시 들어가면서 입장 창을 놓친 경우, 진행 버튼이 돌아온 뒤에만 감시를 복구한다.
+    const text = await readRegion(f, gameRegion(f, RAID_BUTTON_REGION));
+    if (completedRaid !== completed) return false;
+    completed.activeReads = hasRaidProgressButton(text) ? completed.activeReads + 1 : 0;
+    if (completed.activeReads < END_CONFIRM_READS) return false;
+    completedRaid = null;
+    return true;
+  }
 
   function raidShort(k) { return RAID_SHORT_NAME[k] || k; }
 
@@ -432,14 +445,14 @@
     endWatch = { famKey: d.famKey, diffKey: d.diffKey, charName, wild: isWildTarget(charName, d.famKey), until: Date.now() + END_WATCH_MS, exitReads: 0 };
   }
 
-  // 완료 확인창을 취소해서 감시를 다시 걸면(rearm) "나가기"가 연달아 3번 안 보인 뒤부터 다시 잡는다 - 취소한 그 "나가기"로
-  // 곧바로 또 뜨지 않게(2026-11-29: 잘못 뜬 확인창을 취소했더니 진짜 끝에서 안 떠서 감시를 다시 걸게 함).
+  // 완료 확인창을 취소하면 진행 버튼이 연달아 3번 보인 뒤부터 다시 잡는다.
+  // 컷신이나 OCR 누락으로 잠깐 안 보였다 돌아오는 같은 "나가기"는 무시한다.
   const END_REARM_CLEAR = 3;
-  async function checkEnd(f, lines, titleKey) {
+  async function checkEnd(f, titleKey) {
     const w = endWatch;
     if (Date.now() > w.until) {
       log(`레이드 끝 감시 그만: ${raidShort(w.famKey)} - 시간 지남`);
-      if (w.mode) completedRaidFamily = w.famKey;
+      if (w.mode) completedRaid = { famKey: w.famKey, activeReads: 0 };
       endWatch = null;
       renderSoloPicker();
       return;
@@ -460,14 +473,14 @@
       rec('end-button', { famKey: w.famKey, titleKey, text, exit, region, img: shot(f, region, 300) });
     }
     if (endWatch.rearm != null) {
-      endWatch.rearm = exit ? 0 : endWatch.rearm + 1;
+      endWatch.rearm = hasRaidProgressButton(text) ? endWatch.rearm + 1 : 0;
       if (endWatch.rearm >= END_REARM_CLEAR) { delete endWatch.rearm; log(`레이드 끝 감시 다시 켬: ${endWatch.charName} ${raidShort(endWatch.famKey)}`); }
       return;
     }
     endWatch.exitReads = exit ? endWatch.exitReads + 1 : 0;
     if (endWatch.exitReads < END_CONFIRM_READS) return;
     endWatch = null;
-    if (w.mode) completedRaidFamily = w.famKey;
+    completedRaid = { famKey: w.famKey, activeReads: 0 };
     renderSoloPicker();
     rosterAttempted.add(w.famKey);
     if (rosterWatch && rosterWatch.famKey === w.famKey) finishRosterWatch('레이드 종료 확인');
@@ -545,7 +558,7 @@
       const after = getRaidStatusFor(t.sheetId, t.blockIndex, t.rawRaidTitle);
       if (after && after.status === '진행중' && !endWatch) {
         endWatch = { ...w, until: Date.now() + END_WATCH_MS, rearm: 0 };
-        log(`완료 처리 취소: ${head} - "나가기"가 사라졌다 다시 보이면 창을 다시 띄움`);
+        log(`완료 처리 취소: ${head} - 진행 버튼 확인 후 종료를 다시 감시`);
       }
       return;
     }
