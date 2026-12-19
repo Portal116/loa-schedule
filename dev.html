@@ -3608,14 +3608,36 @@
       return c;
     }
 
-    function screenOcrEditDistance(a, b) {
-      const prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+    const OCR_INITIALS = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
+    const OCR_VOWELS = 'ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ';
+    const OCR_FINALS = ' ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ';
+    const OCR_SIMILAR_CONSONANTS = ['ㅁㅇ', 'ㅇㅎ', 'ㄱㅋ', 'ㅂㅍ', 'ㅅㅈ'];
+    const OCR_SIMILAR_VOWELS = ['ㅜㅡ', 'ㅗㅛ', 'ㅏㅑ', 'ㅓㅕ', 'ㅐㅔ', 'ㅏㅘ', 'ㅓㅝ'];
+
+    function screenOcrSyllableCost(a, b) {
+      const x = a.charCodeAt(0) - 0xac00, y = b.charCodeAt(0) - 0xac00;
+      if (x < 0 || x >= 11172 || y < 0 || y >= 11172) return 100;
+      const split = n => [OCR_INITIALS[Math.floor(n / 588)], OCR_VOWELS[Math.floor(n / 28) % 21], OCR_FINALS[n % 28]];
+      const before = split(x), after = split(y);
+      let cost = 0;
+      for (let i = 0; i < before.length; i++) {
+        if (before[i] === after[i]) continue;
+        const pairs = i === 1 ? OCR_SIMILAR_VOWELS : OCR_SIMILAR_CONSONANTS;
+        cost += pairs.some(pair => pair.includes(before[i]) && pair.includes(after[i])) ? 30 : 75;
+      }
+      return Math.min(cost, 100);
+    }
+
+    function screenOcrEditDistance(a, b, byShape = false) {
+      const step = byShape ? 100 : 1;
+      const prev = Array.from({ length: b.length + 1 }, (_, j) => j * step);
       for (let i = 1; i <= a.length; i++) {
         let diag = prev[0];
-        prev[0] = i;
+        prev[0] = i * step;
         for (let j = 1; j <= b.length; j++) {
           const tmp = prev[j];
-          prev[j] = Math.min(prev[j] + 1, prev[j - 1] + 1, diag + (a[i - 1] === b[j - 1] ? 0 : 1));
+          const cost = a[i - 1] === b[j - 1] ? 0 : byShape ? screenOcrSyllableCost(a[i - 1], b[j - 1]) : step;
+          prev[j] = Math.min(prev[j] + step, prev[j - 1] + step, diag + cost);
           diag = tmp;
         }
       }
@@ -3643,7 +3665,7 @@
 
     // 토큰마다 캐릭터풀에서 정확히 같은 이름 + 한두 글자 차이 후보를 찾는다. 후보가 없는 토큰(파티, 모집중 등)은 버린다.
     // rosterNames(지금 참여캐릭 + 일정표 편성)는 짧은 이름도 두 글자 차이까지 후보로 본다 - 금색 장식 글꼴 영문처럼
-    // 일부가 깨져 읽히는 경우("AP포탈" → "사포탈"). 후보는 글자 차이 적은 순, 같으면 명단에 있는 이름 먼저.
+    // 일부가 깨져 읽히는 경우("AP포탈" → "사포탈"). 글자 수 차이가 같으면 한글 자모 모양, 그 다음 명단을 본다.
     function matchScreenOcrTokens(tokens, rosterNames) {
       const poolNames = Array.from(new Set(characterPoolData.map(c => c.name)));
       const roster = new Set(rosterNames || []);
@@ -3659,7 +3681,8 @@
           .filter(n => n !== text)
           .map(n => ({ n, d: screenOcrEditDistance(n, text), r: roster.has(n) }))
           .filter(x => x.d <= maxDist || (!exact && x.r && x.d <= 2 && x.d <= x.n.length - 2))
-          .sort((a, b) => a.d - b.d || b.r - a.r)
+          .map(x => ({ ...x, shape: screenOcrEditDistance(x.n, text, true) }))
+          .sort((a, b) => a.d - b.d || a.shape - b.shape || b.r - a.r)
           .slice(0, 5)
           .map(x => x.n);
         if (!exact && !near.length) continue;

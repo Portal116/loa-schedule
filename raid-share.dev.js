@@ -53,7 +53,8 @@
   const rosterAttempted = new Set();   // 입장 창이 새로 뜨기 전까지 같은 레이드 재시도 금지
   const ESC_WAIT_MS = 45000;           // [ESC 읽기] 누른 뒤 게임 메뉴를 기다리는 시간
   let escRequest = null;               // 수동 주간 완료 동기화
-  let detectedSelf = null;             // { user, name, at, reads, mask, slot }
+  let detectedSelf = null;             // 확정 이름과 검증 중인 후보를 따로 보관한다.
+  let lastLobbyRecord = '';
   const logs = [];
 
   // ─── 시작/중지 ───────────────────────────────────────────
@@ -88,6 +89,7 @@
     goldWatch = null;
     nextCharacter = null;
     detectedSelf = null;
+    lastLobbyRecord = '';
     partyShots.length = 0;
     captureLayout = null;
     lastEntrySample = -Infinity;
@@ -773,9 +775,14 @@
   const LOBBY_CARDS = Array.from({ length: 8 }, (_, i) => ({
     x: 84 + i * 131, y: 768 + (i % 2) * 53, w: 134, h: 17
   }));
+  const LOBBY_RAID_HEADER = { x: 0.695, y: 0.145, w: 0.30, h: 0.06 };
+
+  function lobbyRegion(f, slot) {
+    return gameRegion(f, { x: slot.x / 1760, y: slot.y / 990, w: slot.w / 1760, h: slot.h / 990 });
+  }
 
   function lobbyPixels(f, slot) {
-    const r = gameRegion(f, { x: slot.x / 1760, y: slot.y / 990, w: slot.w / 1760, h: slot.h / 990 });
+    const r = lobbyRegion(f, slot);
     const x = Math.round(r.x * f.width), y = Math.round(r.y * f.height);
     const w = Math.round(r.w * f.width), h = Math.round(r.h * f.height);
     return { x, y, w, h, pixels: f.getContext('2d').getImageData(x, y, w, h).data };
@@ -794,11 +801,13 @@
   function inspectLobbySlot(f, slot) {
     const { x, y, w, h, pixels } = lobbyPixels(f, slot);
     let yellow = 0, white = 0, dark = 0, left = w, right = -1;
+    const mask = new Uint8Array(w * h);
     for (let i = 0; i < pixels.length; i += 4) {
       const red = pixels[i], green = pixels[i + 1], blue = pixels[i + 2];
       if (red < 65 && green < 65 && blue < 65) dark++;
       if (red > 155 && green > 155 && blue > 155 && Math.abs(red - blue) < 35) white++;
       if (red < 150 || green < 108 || red - blue < 90 || green - blue < 55 || red < green) continue;
+      mask[i / 4] = 1;
       const col = (i / 4) % w;
       left = Math.min(left, col);
       right = Math.max(right, col);
@@ -808,30 +817,25 @@
     if (yellow < h || left > h * 0.55 || right - left < h * 0.7) {
       return white >= h && yellow < h / 2 ? { other: true } : null;
     }
-    const mask = new Uint8Array(w * h);
-    for (let i = 0; i < mask.length; i++) mask[i] = pixels[i * 4] > 140 ? 1 : 0;
     const region = { x: x / f.width, y: y / f.height, w: Math.min(w, right + h) / f.width, h: h / f.height };
     return { slot, region, mask };
   }
 
   function findLobbySelf(f) {
-    const locked = detectedSelf?.name ? detectedSelf.slot : null;
-    const slots = locked && LOBBY_CARDS.includes(locked) ? LOBBY_CARDS : LOBBY_LIST;
-    const listVisible = slots === LOBBY_LIST && hasPartyHeader(f);
-    if (locked) {
-      if (slots === LOBBY_LIST && !listVisible) return null;
+    const locked = detectedSelf?.slot;
+    const listVisible = hasPartyHeader(f);
+    const movedTab = locked && LOBBY_LIST.includes(locked) && !listVisible;
+    if (locked && !movedTab) {
       const current = inspectLobbySlot(f, locked);
-      if (!current || !current.other) return current;
-      // 원래 자리에 흰 이름이 생겼을 때만 나머지 자리를 찾는다.
+      if (!current?.other) return current;
     }
-    for (const slot of listVisible ? LOBBY_LIST : LOBBY_CARDS) {
+    // 다른 이름처럼 보이는 글자가 같은 자리에 들어왔거나 탭이 바뀐 경우에만 다시 찾는다.
+    for (const slot of listVisible ? [...LOBBY_LIST, ...LOBBY_CARDS] : LOBBY_CARDS) {
       if (slot === locked) continue;
       const hit = inspectLobbySlot(f, slot);
       if (hit?.region) return hit;
     }
-    // 참가자 탭에서 원래 위치가 다른 사람으로 바뀌면 이전 캐릭터로 입장하지 않는다.
-    // 하단 카드만 보일 때는 다른 창에 가려질 수 있어 흰 글자만으로 초기화하지 않는다.
-    return locked && listVisible ? { other: true } : null;
+    return null;
   }
 
   function sameNamePixels(a, b) {
@@ -844,42 +848,96 @@
     return foreground > 0 && changed < foreground * 0.1;
   }
 
+  function lobbyNameFromOcr(text, ownNames) {
+    if (ownNames.includes(text)) return text;
+    if (text.length < 4) return null;
+    // 자동 보정은 등록된 모든 이름 중 자모 한 곳의 뚜렷한 오인식 하나만 허용한다.
+    // 가까운 타인 캐릭터가 있으면 본인 쪽 후보만 보고 끼워 맞추지 않는다.
+    const near = new Set(characterPoolData.map(c => c.name).filter(name =>
+      name?.length === text.length && screenOcrEditDistance(name, text, true) <= 30));
+    return near.size === 1 ? ownNames.find(name => near.has(name)) || null : null;
+  }
+
+  function lobbyRaidTitle(header) {
+    for (const line of header.split('\n')) {
+      const title = line.match(/^(.*?)파티\s*모집\s*상세\s*정보/);
+      if (!title) continue;
+      const label = title[1].match(/\[([^\]]+)\]\s*(.*)/);
+      const name = (label ? label[2] : title[1]).trim();
+      if (!/[가-힣]{2}/.test(name.replace(/\s/g, ''))) continue;
+      // 새 레이드는 게임 이름 목록에 추가되기 전에도 모집창의 난이도와 레이드명 형식으로 확인한다.
+      if (gameRaidKey(name) || label && /노말|하드|나이트|나메|싱글|\d단계/.test(label[1].replace(/\s/g, ''))) return name;
+    }
+    return null;
+  }
+
+  function recordLobbySelf(f, reason, slot, detail = {}) {
+    if (!recOn()) return;
+    const { name, candidate } = detectedSelf || {};
+    const listIndex = LOBBY_LIST.indexOf(slot);
+    const area = listIndex >= 0 ? 'list' : 'cards';
+    const slotIndex = listIndex >= 0 ? listIndex : LOBBY_CARDS.indexOf(slot);
+    const key = JSON.stringify([selectedUser, name, candidate, reason, area, slotIndex, detail.text, detail.header]);
+    if (key === lastLobbyRecord) return;
+    lastLobbyRecord = key;
+    const region = slot ? lobbyRegion(f, slot) : null;
+    const headerRegion = gameRegion(f, LOBBY_RAID_HEADER);
+    rec('lobby-self', {
+      reason, area, slotIndex, name, candidate, ...detail, region, headerRegion,
+      frameWidth: f.width, frameHeight: f.height,
+      img: region && shot(f, region, 240), headerImg: shot(f, headerRegion, 560)
+    });
+  }
+
   async function scanLobbySelf(f, entering = false) {
     const user = selectedUser;
     if (nextCharacter?.user !== user) nextCharacter = null;
     if (!user || nextCharacter || endWatch?.manual || endWatch?.inRaid) return;
     const previous = lobbyCharacter();
     const hit = findLobbySelf(f);
-    if (!hit) return; // 창을 닫거나 탭을 바꿔도 이미 확인한 본인 이름은 유지한다.
-    if (hit.other) {
-      detectedSelf = null;
-      renderCharacterPicker();
+    if (!hit) {
+      if (previous && !detectedSelf.missing) {
+        detectedSelf.missing = true;
+        recordLobbySelf(f, 'missing', detectedSelf.slot);
+      }
       return;
     }
     const { region, mask, slot } = hit;
-    const unchanged = sameNamePixels(detectedSelf?.mask, mask);
-    if (unchanged && detectedSelf.slot === slot) {
+    if (detectedSelf?.missing) {
+      detectedSelf.missing = false;
+      recordLobbySelf(f, 'yellow-visible-again', slot);
+    }
+    const sample = detectedSelf?.sample;
+    if (sample?.slot === slot && sameNamePixels(sample.mask, mask)) {
       const elapsed = Date.now() - detectedSelf.at;
-      if (previous && elapsed < SELF_RECHECK_MS) return;
-      if (!detectedSelf.name && !entering && elapsed < 6000) return;
+      if (sample.accepted && previous && detectedSelf.candidate === previous && elapsed < SELF_RECHECK_MS) return;
+      if (!sample.accepted && !entering && elapsed < 6000) return;
     }
     const watch = endWatch;
     const currentStream = stream;
     const text = await readRegion(f, region);
+    // 모집창의 노란 글자처럼 보이는 전투 UI나 다른 창의 글자가 이름을 바꾸지 않게 제목도 확인한다.
+    const header = await readRegion(f, gameRegion(f, LOBBY_RAID_HEADER));
     if (stream !== currentStream || user !== selectedUser || watch !== endWatch || nextCharacter || watch?.manual) return;
-    const name = text.replace(/\s/g, '').replace(/^[^가-힣A-Za-z0-9]+|[^가-힣A-Za-z0-9]+$/g, '');
-    const exact = ownCharacterNames().includes(name);
+    const clean = text.replace(/\s/g, '').replace(/^[^가-힣A-Za-z0-9]+|[^가-힣A-Za-z0-9]+$/g, '');
+    const raidTitle = lobbyRaidTitle(header);
+    const name = raidTitle ? lobbyNameFromOcr(clean, ownCharacterNames()) : null;
+    const state = detectedSelf ||= { user, name: null, candidate: null, reads: 0, slot: null };
+    state.at = Date.now();
+    state.sample = { slot, mask, accepted: !!name };
+    if (name) {
+      state.reads = state.candidate === name ? Math.min(2, state.reads + 1) : 1;
+      state.candidate = name;
+      state.slot = slot;
+      if (state.reads >= 2) state.name = name;
+    }
     if (recOn()) {
+      const reason = !raidTitle ? 'missing-raid-title' : !name ? 'unmatched' : state.reads < 2 ? 'candidate' : 'confirmed';
+      recordLobbySelf(f, reason, slot, { text, header, raidTitle, match: name, corrected: !!name && name !== clean });
       partyShots.push({ t: new Date().toLocaleTimeString('ko-KR', { hour12: false }),
-        text, items: exact ? [name] : [], img: shot(f, region, 240) });
+        text, items: name ? [name] : [], img: shot(f, region, 240) });
       if (partyShots.length > PARTY_SHOTS_MAX) partyShots.shift();
     }
-    const reads = exact && detectedSelf?.name === name ? detectedSelf.reads + 1 : Number(exact);
-    if (!exact && previous && unchanged) {
-      detectedSelf.at = Date.now();
-      return; // 검증 OCR만 흔들렸고 글자 모양은 그대로다.
-    }
-    detectedSelf = { user, name: exact ? name : null, at: Date.now(), reads, mask, slot };
     const current = lobbyCharacter();
     if (previous !== current) {
       if (watch && !entering) confirmCharacter(watch, current, '모집창');
@@ -893,7 +951,7 @@
       detectedSelf = null;
       return null;
     }
-    return detectedSelf.reads >= 2 ? detectedSelf.name : null;
+    return detectedSelf.name;
   }
 
   function beginRaid(d, inRaid, canJudgeGold = !inRaid) {
@@ -901,7 +959,8 @@
     const retry = prior && prior.user === selectedUser && !prior.inRaid && prior.famKey === d.famKey;
     let manual = nextCharacter?.user === selectedUser ? nextCharacter.name : null;
     if (!manual && retry && prior.manual) manual = prior.charName;
-    const candidate = manual || lobbyCharacter();
+    const lobbyName = lobbyCharacter();
+    const candidate = manual || (detectedSelf?.candidate === lobbyName ? lobbyName : null);
     const name = ownCharacterNames().includes(candidate) ? candidate : null;
     nextCharacter = null;
     if (inRaid) detectedSelf = null;
@@ -1179,7 +1238,10 @@
       if (it.choice !== null) return;
       const ds = it.candidates.map(n => screenOcrEditDistance(n, it.text));
       const best = Math.min(...ds);
-      const hits = it.candidates.map((n, i) => ({ n, i })).filter(x => roster.has(x.n) && ds[x.i] === best);
+      const nearest = it.candidates.map((n, i) => ({ n, i })).filter(x => ds[x.i] === best)
+        .map(x => ({ ...x, shape: screenOcrEditDistance(x.n, it.text, true) }));
+      const bestShape = Math.min(...nearest.map(x => x.shape));
+      const hits = nearest.filter(x => x.shape === bestShape && roster.has(x.n));
       if (hits.length === 1) it.choice = hits[0].i;
     });
   }
@@ -1408,7 +1470,7 @@
   // ─── 관리자 기록(점검용) ───────────────────────────────────
   // 관리자 모드로 공유하는 동안만 이 브라우저(IndexedDB)에 기록을 쌓고, 공유 상태 바의 [저장]으로 파일 하나(JSON)로 받는다
   // (2026-11-28 사용자 요청 - 매번 Claude가 감시를 심는 대신 하루 끝에 파일을 읽음). 관리자 모드가 아니면 아무것도 안 쌓는다.
-  // 쌓는 것: 공유 기록 줄, 상태 줄, 알림(소리), 입장 창 화면(축소) + 직전 파티창 화면 6장과 읽은 글자, ESC를 읽은 화면.
+  // 쌓는 것: 공유 기록, 상태, 알림, 입장 창과 직전 파티창, 모집창 이름 검증/가림, 레이드 안 파티·종료, ESC 화면.
   // 화면은 이 PC 안에만 저장된다(다운로드도 이 PC). 2일 지난 기록은 공유를 시작할 때 지운다.
   const REC_DB = 'loa_share_rec', REC_STORE = 'rec', REC_KEEP_MS = 2 * 24 * 60 * 60 * 1000;
   const FULL_REGION = { x: 0, y: 0, w: 1, h: 1 };
