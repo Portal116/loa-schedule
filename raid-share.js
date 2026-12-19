@@ -858,9 +858,43 @@
     return near.size === 1 ? ownNames.find(name => near.has(name)) || null : null;
   }
 
+  function lobbyAccountForName(name) {
+    const accounts = new Set(characterPoolData.filter(c => c.name === name).map(c => accountName(c.user)).filter(Boolean));
+    if (accounts.size !== 1) return null;
+    const account = accounts.values().next().value;
+    const selector = document.getElementById('userSelector');
+    const matches = Array.from(selector?.options || []).filter(option => option.value && accountName(option.value) === account);
+    return matches.length === 1 ? matches[0].value : null;
+  }
+
+  function lobbySwitchOffer() {
+    const watch = endWatch;
+    if (nextCharacter?.user === selectedUser || (watch?.user === selectedUser && watch.manual)) return null;
+    const offer = watch?.inRaid ? watch.switchOffer : detectedSelf?.switchOffer;
+    return offer && offer.from === selectedUser && !offer.dismissed ? offer : null;
+  }
+
+  function confirmLobbyAccountSwitch(accept) {
+    const offer = lobbySwitchOffer();
+    if (!offer) return;
+    if (!accept || lobbyAccountForName(offer.name) !== offer.to) {
+      offer.dismissed = true;
+      renderCharacterPicker();
+      return;
+    }
+    const watch = endWatch;
+    selectCustomOption('userSelector', offer.to);
+    if (selectedUser !== offer.to) return;
+    detectedSelf = { user: offer.to, name: offer.name, candidate: offer.name, candidateUser: offer.to,
+      reads: 2, slot: detectedSelf?.slot };
+    log(`강조 변경 확인: ${offer.from} → ${offer.to} (${offer.name})`);
+    if (watch) beginRaid(watch.entry, watch.inRaid, !!(dialogOpen || watch.goldEditable));
+    else renderCharacterPicker();
+  }
+
   function lobbyRaidTitle(header) {
     for (const line of header.split('\n')) {
-      const title = line.match(/^(.*?)파티\s*모집\s*상세\s*정보/);
+      const title = line.match(/^(.*?)파티[\s:：]*모[집짐]\s*상세\s*정보/);
       if (!title) continue;
       const label = title[1].match(/\[([^\]]+)\]\s*(.*)/);
       const name = (label ? label[2] : title[1]).trim();
@@ -883,7 +917,7 @@
     const region = slot ? lobbyRegion(f, slot) : null;
     const headerRegion = gameRegion(f, LOBBY_RAID_HEADER);
     rec('lobby-self', {
-      reason, area, slotIndex, name, candidate, ...detail, region, headerRegion,
+      reason, area, slotIndex, name, candidate, selectedUser, ...detail, region, headerRegion,
       frameWidth: f.width, frameHeight: f.height,
       img: region && shot(f, region, 240), headerImg: shot(f, headerRegion, 560)
     });
@@ -894,9 +928,11 @@
     if (nextCharacter?.user !== user) nextCharacter = null;
     if (!user || nextCharacter || endWatch?.manual || endWatch?.inRaid) return;
     const previous = lobbyCharacter();
+    const previousOffer = detectedSelf?.switchOffer;
+    const settled = previous || previousOffer?.name;
     const hit = findLobbySelf(f);
     if (!hit) {
-      if (previous && !detectedSelf.missing) {
+      if (settled && !detectedSelf.missing) {
         detectedSelf.missing = true;
         recordLobbySelf(f, 'missing', detectedSelf.slot);
       }
@@ -910,7 +946,7 @@
     const sample = detectedSelf?.sample;
     if (sample?.slot === slot && sameNamePixels(sample.mask, mask)) {
       const elapsed = Date.now() - detectedSelf.at;
-      if (sample.accepted && previous && detectedSelf.candidate === previous && elapsed < SELF_RECHECK_MS) return;
+      if (sample.accepted && settled && detectedSelf.candidate === settled && elapsed < SELF_RECHECK_MS) return;
       if (!sample.accepted && !entering && elapsed < 6000) return;
     }
     const watch = endWatch;
@@ -922,26 +958,39 @@
     const clean = text.replace(/\s/g, '').replace(/^[^가-힣A-Za-z0-9]+|[^가-힣A-Za-z0-9]+$/g, '');
     const raidTitle = lobbyRaidTitle(header);
     const name = raidTitle ? lobbyNameFromOcr(clean, ownCharacterNames()) : null;
+    const owner = name ? user : raidTitle && clean ? lobbyAccountForName(clean) : null;
+    const observed = name || (owner && owner !== user ? clean : null);
     const state = detectedSelf ||= { user, name: null, candidate: null, reads: 0, slot: null };
     state.at = Date.now();
-    state.sample = { slot, mask, accepted: !!name };
-    if (name) {
-      state.reads = state.candidate === name ? Math.min(2, state.reads + 1) : 1;
-      state.candidate = name;
+    state.sample = { slot, mask, accepted: !!observed };
+    if (observed) {
+      if (state.candidate !== observed || state.candidateUser !== owner) {
+        state.reads = 0;
+        state.switchOffer = null;
+      }
+      state.reads = Math.min(2, state.reads + 1);
+      state.candidate = observed;
+      state.candidateUser = owner;
       state.slot = slot;
-      if (state.reads >= 2) state.name = name;
+      if (state.reads >= 2) {
+        state.name = name;
+        if (!name) state.switchOffer ||= { from: user, to: owner, name: observed };
+      }
     }
     if (recOn()) {
-      const reason = !raidTitle ? 'missing-raid-title' : !name ? 'unmatched' : state.reads < 2 ? 'candidate' : 'confirmed';
-      recordLobbySelf(f, reason, slot, { text, header, raidTitle, match: name, corrected: !!name && name !== clean });
+      const reason = !raidTitle ? 'missing-raid-title' : !observed ? 'unmatched'
+        : !name ? (state.reads < 2 ? 'other-account-candidate' : 'other-account')
+          : state.reads < 2 ? 'candidate' : 'confirmed';
+      recordLobbySelf(f, reason, slot, { text, header, raidTitle, match: name, owner, corrected: !!name && name !== clean });
       partyShots.push({ t: new Date().toLocaleTimeString('ko-KR', { hour12: false }),
         text, items: name ? [name] : [], img: shot(f, region, 240) });
       if (partyShots.length > PARTY_SHOTS_MAX) partyShots.shift();
     }
     const current = lobbyCharacter();
-    if (previous !== current) {
-      if (watch && !entering) confirmCharacter(watch, current, '모집창');
-      if (current) log(`입장 전 모집창에서 본인 확인: ${name}`);
+    if (watch?.user === user) watch.switchOffer = state.switchOffer;
+    if (previous !== current || previousOffer !== state.switchOffer) {
+      if (watch && !entering && previous !== current) confirmCharacter(watch, current, '모집창');
+      if (current && previous !== current) log(`입장 전 모집창에서 본인 확인: ${current}`);
       renderCharacterPicker();
     }
   }
@@ -960,6 +1009,7 @@
     let manual = nextCharacter?.user === selectedUser ? nextCharacter.name : null;
     if (!manual && retry && prior.manual) manual = prior.charName;
     const lobbyName = lobbyCharacter();
+    const switchOffer = lobbySwitchOffer();
     const candidate = manual || (detectedSelf?.candidate === lobbyName ? lobbyName : null);
     const name = ownCharacterNames().includes(candidate) ? candidate : null;
     nextCharacter = null;
@@ -968,6 +1018,7 @@
     goldWatch = null;
     startEndWatch(d, name, inRaid);
     endWatch.manual = !!manual;
+    endWatch.switchOffer = name ? null : switchOffer;
     log(`본인 캐릭터: ${name || '선택 필요'} (${manual ? '직접 선택' : name ? '모집창' : '미확인'})`);
     if (!selectedUser) setStatus('상단 강조에서 본인을 먼저 선택해 주세요', 'warn');
     else if (!name) setStatus(`${raidShort(d.famKey)} · 이번 레이드 캐릭터를 선택해 주세요`, 'warn');
@@ -981,6 +1032,7 @@
     goldWatch = null;
     closeGoldAlert();
     w.manual = source === '직접 선택' && !!name;
+    if (name) w.switchOffer = null;
     w.charName = name || null;
     w.wild = !!name && isWildTarget(name, w.famKey);
     w.escUntil = 0;
@@ -1566,6 +1618,13 @@
         <span class="mt-1 w-2 h-2 shrink-0 rounded-full bg-cyan-400 animate-pulse"></span>
         <span id="raidShareStatus" class="flex-1 text-gray-300 break-keep">화면 공유 중</span>
       </div>
+      <div id="raidShareAccountSwitch" class="hidden mx-2 mb-2 rounded-lg border border-amber-400/50 bg-amber-950/40 p-2" role="group" aria-labelledby="raidShareAccountSwitchMessage">
+        <p id="raidShareAccountSwitchMessage" class="break-keep text-amber-100" aria-live="polite"></p>
+        <div class="mt-2 flex justify-end gap-2">
+          <button type="button" id="raidShareAccountSwitchCancel" class="rounded border border-gray-600 px-2 py-1 text-gray-200 hover:bg-gray-800">유지</button>
+          <button type="button" id="raidShareAccountSwitchAccept" class="rounded bg-amber-400 px-2 py-1 font-semibold text-gray-950 hover:bg-amber-300">강조 바꾸기</button>
+        </div>
+      </div>
       <div id="raidShareSoloPicker" class="hidden border-y border-gray-700/70 px-3 py-2">
         <label for="raidShareSoloCharacter" class="mb-1 block text-[11px] text-gray-400">이번 레이드 캐릭터</label>
         <select id="raidShareSoloCharacter" class="w-full rounded border border-gray-600 bg-gray-800 px-2 py-1.5 text-gray-100 focus:border-cyan-500">
@@ -1581,6 +1640,8 @@
       </div>
       <div id="raidShareLog" class="hidden max-h-48 overflow-auto px-3 pb-2 font-mono text-[11px] text-gray-400 whitespace-pre-wrap"></div>`;
     document.body.appendChild(bar);
+    document.getElementById('raidShareAccountSwitchCancel').addEventListener('click', () => confirmLobbyAccountSwitch(false));
+    document.getElementById('raidShareAccountSwitchAccept').addEventListener('click', () => confirmLobbyAccountSwitch(true));
     document.getElementById('raidShareSoloCharacter').addEventListener('change', e => selectCharacter(e.target.value));
     document.getElementById('raidShareSoloEsc').addEventListener('click', requestCharacterEsc);
     renderCharacterPicker();
@@ -1593,6 +1654,14 @@
     const select = document.getElementById('raidShareSoloCharacter');
     const escButton = document.getElementById('raidShareSoloEsc');
     const hint = document.getElementById('raidShareSoloHint');
+    const switchPanel = document.getElementById('raidShareAccountSwitch');
+    const switchMessage = document.getElementById('raidShareAccountSwitchMessage');
+    const offer = lobbySwitchOffer();
+    switchPanel.classList.toggle('hidden', !offer);
+    const question = offer
+      ? `모집창에서 ${offer.to} 계정의 ${offer.name} 캐릭터를 확인했어요. 상단 강조를 ${offer.from}에서 ${offer.to} 계정으로 바꿀까요?`
+      : '';
+    if (switchMessage.textContent !== question) switchMessage.textContent = question;
     const names = ownCharacterNames();
     const prompt = selectedUser ? '캐릭터 선택' : '상단 강조에서 본인 선택';
     const options = [prompt, ...names];
@@ -1610,7 +1679,7 @@
     let message = '';
     if (waitingForEsc) message = '게임에서 ESC를 열어 주세요.';
     else if (!watch && !nextCharacter && select.value) message = '모집창에서 확인 · 직접 선택하면 우선 적용';
-    else if (!watch && detectedSelf && !detectedSelf.name) message = '본인 이름이 불분명해요. 캐릭터를 직접 선택해 주세요.';
+    else if (!offer && !watch && detectedSelf && !detectedSelf.name) message = '본인 이름이 불분명해요. 캐릭터를 직접 선택해 주세요.';
     hint.classList.toggle('hidden', !message);
     hint.textContent = message;
   }
