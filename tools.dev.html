@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>로아 공대 도구</title>
+  <link rel="icon" href="favicon-normal.webp" />
+  <link rel="preconnect" href="https://docs.google.com" crossorigin />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+  <script defer src="https://unpkg.com/lucide@0.552.0/dist/umd/lucide.min.js"></script>
+  <style>
+    html { color-scheme: dark; scrollbar-gutter: stable; }
+    body {
+      background-color: #0d1117;
+      color: #c9d1d9;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+    .card-bg { background-color: #161b22; border: 1px solid #30363d; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { scrollbar-width: none; }
+    .tnum { font-variant-numeric: tabular-nums; }
+    input[type=number]::-webkit-inner-spin-button { opacity: .4; }
+  </style>
+</head>
+<body class="min-h-screen pb-16">
+  <header class="border-b border-gray-800 bg-[#161b22]/90 sticky top-0 z-50 backdrop-blur">
+    <div class="max-w-5xl mx-auto px-3 sm:px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="flex items-center gap-2 shrink-0">
+          <i data-lucide="wrench" class="w-6 h-6 text-yellow-500"></i>
+          <span class="font-bold text-lg text-white tracking-wide whitespace-nowrap">로아 공대 도구</span>
+        </div>
+        <nav id="tabNav" class="flex bg-[#0d1117] p-1 rounded-lg border border-gray-800 text-xs gap-1 overflow-x-auto no-scrollbar"></nav>
+      </div>
+      <a href="dev.html" class="flex items-center gap-1 h-8 bg-gray-800 hover:bg-gray-700 text-gray-300 hover:text-white border border-gray-700 text-xs font-semibold px-2.5 rounded-lg transition">
+        <i data-lucide="calendar-days" class="w-3.5 h-3.5 text-yellow-400"></i>
+        <span>공대 일정표</span>
+      </a>
+    </div>
+  </header>
+
+  <main class="max-w-5xl mx-auto px-3 sm:px-4 mt-6">
+    <section id="tab-singlecoin" data-tab-section class="hidden">
+      <div class="card-bg p-3 sm:p-4 rounded-xl mb-4">
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-3">
+          <div class="flex items-center gap-2 text-xs text-gray-400">
+            <label for="scLevel">아이템 레벨</label>
+            <div class="flex items-center">
+              <button type="button" data-level-step="-10" class="h-8 px-2 rounded-l-md border border-r-0 border-gray-700 bg-gray-800 text-gray-300 hover:bg-gray-700 hover:text-white font-semibold tnum transition">-10</button>
+              <input id="scLevel" type="number" step="0.01" min="0" inputmode="decimal"
+                class="w-24 h-8 bg-[#0d1117] border border-gray-700 px-2 text-sm text-center text-yellow-400 font-semibold tnum focus:outline-none focus:border-yellow-600" />
+              <button type="button" data-level-step="10" class="h-8 px-2 rounded-r-md border border-l-0 border-gray-700 bg-gray-800 text-gray-300 hover:bg-gray-700 hover:text-white font-semibold tnum transition">+10</button>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 text-xs text-gray-400">
+            <span>시세 기준</span>
+            <div id="scBasis" class="flex bg-[#0d1117] p-0.5 rounded-md border border-gray-700">
+              <button data-basis="min" class="px-2.5 py-1 rounded font-semibold">최저가</button>
+              <button data-basis="yday" class="px-2.5 py-1 rounded font-semibold">전일 평균가</button>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 ml-auto">
+            <span id="scUpdated" class="text-[11px] text-gray-500"></span>
+            <button id="scRefresh" title="시트 다시 받기" class="flex items-center justify-center bg-gray-800 hover:bg-gray-700 text-gray-300 hover:text-white border border-gray-700 w-8 h-8 rounded-lg transition">
+              <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>
+        </div>
+        <p class="mt-3 text-[11px] text-gray-500 leading-relaxed">
+          캐릭터별 주간 구매 한도 · 아이템 레벨 1700 이상 · 구매 횟수를 선택하면 필요한 코인과 거래소 기준 재료 가치를 계산해요.
+        </p>
+      </div>
+
+      <div id="scStatus" class="text-sm text-gray-400 py-10 text-center">불러오는 중…</div>
+      <div id="scList" class="space-y-2"></div>
+
+      <details class="card-bg rounded-xl mt-6 group">
+        <summary class="cursor-pointer select-none px-4 py-3 text-sm font-semibold text-gray-300 flex items-center gap-2">
+          <i data-lucide="chevron-right" class="w-4 h-4 transition group-open:rotate-90"></i>
+          레이드별 싱글코인 · 난이도 공통
+        </summary>
+        <div id="scRaids" class="px-4 pb-4 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-x-6 gap-y-1 text-xs"></div>
+      </details>
+    </section>
+  </main>
+
+  <script>
+    const SHEET_ID = '1ckhKkvx9dPR5XdGsDZhKUILwku-ubO1CijUjBSI94p0';
+    const TABS = [{ id: 'singlecoin', label: '싱글코인 계산기' }];
+
+    const store = {
+      get(k) { try { return localStorage.getItem('loaTools.' + k); } catch (e) { return null; } },
+      set(k, v) { try { localStorage.setItem('loaTools.' + k, v); } catch (e) { /* 저장 불가 환경 무시 */ } }
+    };
+
+    function sheetUrl(name) {
+      return `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&headers=1&sheet=${encodeURIComponent(name)}&t=${Date.now()}`;
+    }
+    async function loadSheet(name) {
+      const res = await fetch(sheetUrl(name), { cache: 'no-store' });
+      if (!res.ok) throw new Error(`${name} 시트를 불러오지 못했습니다 (${res.status})`);
+      return Papa.parse(await res.text(), { header: true, skipEmptyLines: true }).data;
+    }
+    const num = v => {
+      const s = String(v ?? '').replace(/,/g, '').trim();
+      return s === '' ? null : Number(s);
+    };
+    const str = v => String(v ?? '').trim();
+    const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const fmtGold = v => Math.round(v).toLocaleString('ko-KR');
+
+    /* ---------------- 탭 ---------------- */
+    function renderTabNav(active) {
+      document.getElementById('tabNav').innerHTML = TABS.map(t =>
+        `<button data-tab="${t.id}" class="whitespace-nowrap px-2.5 py-1.5 rounded-md transition ${t.id === active ? 'font-semibold bg-gray-800 text-white' : 'font-medium text-gray-400 hover:text-white'}">${esc(t.label)}</button>`
+      ).join('');
+    }
+    function switchTab(id) {
+      if (!TABS.some(t => t.id === id)) id = TABS[0].id;
+      renderTabNav(id);
+      document.querySelectorAll('[data-tab-section]').forEach(el => el.classList.toggle('hidden', el.id !== 'tab-' + id));
+      const url = new URL(location.href);
+      url.searchParams.set('tab', id);
+      history.replaceState(null, '', url);
+    }
+    document.getElementById('tabNav').addEventListener('click', e => {
+      const b = e.target.closest('[data-tab]');
+      if (b) switchTab(b.dataset.tab);
+    });
+
+    /* ---------------- 싱글코인 ---------------- */
+    const shop = [
+      { name: '생명의 파괴석', qty: 20, limit: 5, coin: 70 },
+      { name: '생명의 수호석', qty: 20, limit: 15, coin: 70 },
+      { name: '루멘테르 융화 재료', qty: 10, limit: 5, coin: 70 }
+    ];
+    const raids = [['벨가르딘', 4400], ['지평의 성당', 3400], ['세르카', 3400]];
+    const counts = shop.map(item => item.limit);
+    const level = document.getElementById('scLevel');
+    const list = document.getElementById('scList');
+    const status = document.getElementById('scStatus');
+    const refresh = document.getElementById('scRefresh');
+    level.value = num(store.get('sc.level')) ?? 1700;
+    let basis = store.get('sc.basis') === 'yday' ? 'yday' : 'min';
+    let prices = [];
+
+    function estimate(item, count, rows, field) {
+      const row = rows.find(r => str(r['품목명']) === item.name);
+      const bundle = num(row?.['묶음 수량']);
+      const price = num(row?.[field]);
+      const qty = item.qty * count;
+      const value = !qty ? 0 : bundle > 0 && price > 0 ? qty * price / bundle : null;
+      return { qty, coins: count * item.coin, value };
+    }
+
+    function scRender() {
+      document.querySelectorAll('[data-basis]').forEach(b => {
+        const active = b.dataset.basis === basis;
+        b.classList.toggle('text-yellow-400', active);
+        b.classList.toggle('bg-gray-800', active);
+        b.setAttribute('aria-pressed', String(active));
+      });
+      const eligible = Number(level.value) >= 1700;
+      const field = basis === 'min' ? '최저가' : '전일 평균가';
+      const results = shop.map((item, i) => estimate(item, eligible ? counts[i] : 0, prices, field));
+      const cost = results.reduce((sum, r) => sum + r.coins, 0);
+      const value = results.some(r => r.value == null) ? null : results.reduce((sum, r) => sum + r.value, 0);
+      const gold = n => n == null ? '시세 미확인' : fmtGold(n) + ' G';
+      list.innerHTML = `<div class="card-bg rounded-xl p-4 flex flex-wrap gap-4 text-sm">
+        <strong class="text-yellow-400">${eligible ? '필요 코인 ' + fmtGold(cost) : '아이템 레벨 1700부터 구매 가능'}</strong>
+        <span>재료 가치 ${gold(value)}</span></div>` + shop.map((item, i) => {
+        const r = results[i];
+        return `<div class="card-bg rounded-xl p-4 flex flex-wrap gap-3 items-center text-sm">
+          <div class="mr-auto"><strong class="text-white">${item.name}</strong>
+          <div class="text-xs text-gray-400 mt-1">회당 ${item.qty}개 · ${item.coin}코인 · 주 ${item.limit}회</div></div>
+          <label>구매 <select data-count="${i}" aria-label="${item.name} 구매 횟수" class="bg-gray-900 rounded p-2 border border-gray-700" ${eligible ? '' : 'disabled'}>
+          ${Array.from({length:item.limit + 1}, (_, n) => `<option value="${n}" ${n === (eligible ? counts[i] : 0) ? 'selected' : ''}>${n}회</option>`).join('')}</select></label>
+          <span class="w-14 text-right">${r.qty}개</span><span class="w-24 text-right text-yellow-400">${fmtGold(r.coins)}코인</span>
+          <span class="w-24 text-right">${gold(r.value)}</span></div>`;
+      }).join('');
+      document.getElementById('scRaids').innerHTML = raids.map(([name, coin]) =>
+        `<div>${name} · ${fmtGold(coin)}개${eligible ? ' · 구매 후 ' + fmtGold(coin - cost) + '개' : ''}</div>`).join('');
+    }
+
+    async function scLoad() {
+      refresh.disabled = true;
+      status.className = 'text-xs text-gray-400 mb-3';
+      status.textContent = '거래소 시세를 불러오는 중…';
+      try {
+        const [rows, config, goods, rewards] = await Promise.all(
+          ['Market_Prices','Config','SingleCoin_Shop','SingleCoin_Raids'].map(name=>loadSheet(name).catch(()=>[])));
+        shop.forEach((item,i)=>{
+          const row = goods.find(r=>str(r['품목명'])===item.name);
+          if (!row) return;
+          const [qty,limit,coin] = ['1회 수량','구매 제한','필요 코인'].map(k=>num(row[k]));
+          if (![qty,limit,coin].every(n=>Number.isSafeInteger(n)&&n>0) || limit>500) return;
+          counts[i] = counts[i]===item.limit ? limit : Math.min(limit,counts[i]);
+          Object.assign(item,{qty,limit,coin});
+        });
+        raids.forEach(entry=>{
+          const row = rewards.find(r=>str(r['레이드'])===entry[0] || (entry[0]==='벨가르딘' && str(r['레이드'])==='벨가'));
+          if (row && num(row['싱글코인'])>0) entry[1]=num(row['싱글코인']);
+        });
+        if(!rows.length) throw Error('시세 없음');
+        prices = rows;
+        const updated = config.find(r => r['키'] === '시세_최종갱신');
+        document.getElementById('scUpdated').textContent = updated?.['값'] || '';
+        status.textContent = shop.every(item => rows.some(r => str(r['품목명']) === item.name))
+          ? '' : '조회되지 않은 재료는 시세 미확인으로 표시해요.';
+      } catch {
+        status.textContent = '시세 갱신에 실패했어요. 구매 수량과 코인은 계속 계산할 수 있어요.';
+      } finally {
+        refresh.disabled = false;
+        scRender();
+      }
+    }
+
+    list.addEventListener('change', e => {
+      if (!e.target.matches('[data-count]')) return;
+      const i = Number(e.target.dataset.count);
+      counts[i] = Number(e.target.value);
+      scRender();
+      list.querySelectorAll('select')[i].focus();
+    });
+    level.addEventListener('input', () => {
+      if (level.value) store.set('sc.level', level.value);
+      scRender();
+    });
+    document.querySelectorAll('[data-level-step]').forEach(b => b.onclick = () => {
+      level.value = Math.max(0, Number(level.value) + Number(b.dataset.levelStep)).toFixed(2);
+      level.dispatchEvent(new Event('input'));
+    });
+    document.querySelectorAll('[data-basis]').forEach(b => b.onclick = () => {
+      basis = b.dataset.basis;
+      store.set('sc.basis', basis);
+      scRender();
+    });
+    refresh.onclick = scLoad;
+    switchTab(new URLSearchParams(location.search).get('tab'));
+    scRender();
+    scLoad();
+    window.addEventListener('load', () => { if (window.lucide) lucide.createIcons(); });
+  </script>
+</body>
+</html>
