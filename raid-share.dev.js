@@ -50,6 +50,10 @@
   const rememberedCharacters = new Map();
   let escOcrCandidate = null, lastEscSample = '';
   const ESC_TITLE_REGION = {x:.444,y:.073,w:.112,h:.057};
+  // 게임 캡처에서 얻은 소형 명암 표본. 화면 분류에만 사용한다.
+  const ESC_LAYOUT = { width:36,height:12,samples:['ExYPFRQTFRQXGBocHR8hIiUuMyMgHxwbGBgXFRMTERUSERESFhUSFhIYFRgaHB0fISUnLSsxNyQxJSAeHBwaGBcXFBIUExkSFhQZUF1bbs/eNCCnry1Q3DM0PS9dZU25rtYcqaQYGBYXFBQVHRYcLyP0MMr1LNBQPNxA8TAsLi3zRvCRavMef38bGhsWHhUdFRgUHhv2OMv2JfglKvJE8TIoMS31UO6/ZvQgi4EfHBsiGRobFSAYIyfLbsr0IZSloaJC7S8wPC33R++XZfQyK9TT09iEICcaGBwbHvUeN8r0JSpLMTM7nTA3SDDwS/GPavMvXVlSV09VFh0aGhsfgSIcOczzJTvF29bX9TBIcjJDdnOQbvQzN69uhpUtHBobIB4kICAkOcv3Kz6yfT5T8zE/ZzAtWk+bf/Q4GqdeeI8bGxgdKCAsIyMkN8vzXz6suqm29SsrRSkpd2KmhfExK75ogZEcHRkjLCU0MSwmKSs0ZXRoRnNndSwrPCN9h2pwbSU6YCkfHx0lKjUxMSoyJjtLT0dmQXZyY2ePmjN0PlZXiXqMTUBybCsgLFpONCVJ','FRgVFxUaFRUcHBwcISIiIjIyNS4iIhwcHBwbFRUVFRYVFRUVGBUaFR0VHBwcHCIiJSgtMTI5OC0uIyIiHhwcHBsVFRUZFRsVGhUY9vb0yUb1Ipnb9jCHuS4tM0f29qr2VL0c9SAcHBgVFRUVFhoVIyLrwEH1JfYncrGBtC4rKy72ba/2TbUf9RwcHBwcKRUeFSAbHj7x8EX1J/YngquEuS4uLzL2fvb2TrUk9R8cHBwmHBUdFRYdHPMgwkb1J3nu9TyKui8xMDD2hbH2TrU2IiEgIx0cHB8cHhwj5lUiw0X1Jz1iT1dtXzQ9OTL27q32cMJi9vb29vbmHCEcKBwlIiIiwlr1KE/2MzSKuV+Gf2RUUyz2TcAiHfY66CMcHB8cKSEiIiIiwk31Uyv2Q0CTuy09MC5BXTL2brtGHPYd6CMcHBwcJiQiIiIn4rznbV2r6ebqtSsrKSdfeTTqwOBFUeU95GYcHBwcIiYnQDxFMzJyOXhnP299kC5GKS2HlFqXVidrWxwcI1RAQyYjKScyK0RQXVddR3R9c3KXnj2aM4WTkoKZQ3d3bUolYllPIiUv'] };
+  const RAID_LAYOUT = { width:36,height:10,samples:['ExMVHBobHhseHx0dHyAeGRsXGhgZGB0cJhsaGBcaFhUYGRoaExMVFh0fIx8jIR8cGhscHBobGRcaFxgZGB4dHxgYGhcVFhoZEhEaFR0sUFMoISAbGxwZGxsdGxoWHxsgFR0dHBsaGCVDJxUZEBQUGx5F0s9GHh8bGxcYGhkWGRYgFxwYGx0cGhcWGjRxSDUWDhcQFl9T0NJWQCAdHBocHBobHx0bHBwZHBsdHBkZQ0mJSCwnEhIRFENX1dNbQB4fIikzNz1DREJDRkI+ODEoIh4UHTKXQScnEg8SFktV0NJhTll3jaa8wsTI0NvYzsfDvbSgjHRNKDSVSC4sEw8SEj5L1c9QQS43R1diYWFgYWViXWNhZF9URz4rJTiLUC4qEQ4QD0lPz9JVTxcXFBkeISUsMDE0MSwoIyAeHB0SJTdjRSAnDg4QFSAmPTomIxgYFRcXGBoYGRwpGxobHRocHBsYEwsXDgwV','FhQXGhscHx0dHxwdHh4cGRsWHBUbGB0ZJRkaFhQYFRMWFhYXExMXFx0fIyEjISAdHBwcGRoZFxcYExcUFhwcHRgYGRcWFhgXEhMZFh8tT1IqIiEdHxwaGxsfGBoXHBceExoaGhkYFSZDJxQYERMVGyFG0c5HHyAdGxoZGRkWFxMbFBkXFhgYFhQTGDJxSDQWEBYRGF9T0NJVPiIeHBocHBwaHh0cGRoYGxkcGBQUQkqJSCwoDRMRF0JX1dRcQSAhIikzNz5DRURFRUI6OjEoIhwTHjKXQScmEQwTGExV0dJgTVt3j6W7wcPI0N3Zz8jBwbSjjXVQKDSVSC4rEg0VFT9L1c9OPy04R1dgYGFhY2RiXWNeZWBTR0AoJTiLUC4qEgwVEElN0NJVTxYWExgeISYrMDAzLyskIx0bGhsOJTdjRSAmDw8QFR8mPTokIRYWFBYVFxUWGBgZFxUVGRUaGhsYFAsXDgoT'] };
+  const RAID_LAYOUT_REGION = {x:.0289,y:.106,w:.0901,h:.0374};
   const ESC_NAME_REGION = {x:.107,y:.779,w:.091,h:.031};
   let partyReadRequested = false;
   const confirmedLobbyRosters = new Set();
@@ -142,15 +146,55 @@
   }
 
   // 한 프레임 처리(시험 때는 스샷 캔버스를 바로 넣을 수 있게 분리).
+  const screenLayoutCanvas = document.createElement('canvas');
+  const screenLayoutContext = screenLayoutCanvas.getContext('2d',{willReadFrequently:true});
+
+  function screenLayoutScore(f, region, layout) {
+    const {width,height} = layout;
+    if (screenLayoutCanvas.width !== width) screenLayoutCanvas.width = width;
+    if (screenLayoutCanvas.height !== height) screenLayoutCanvas.height = height;
+    const templates = layout.decoded ||= layout.samples.map(sample=>{
+      const pixels = Uint8Array.from(atob(sample),c=>c.charCodeAt(0));
+      const mean = pixels.reduce((sum,v)=>sum+v,0)/pixels.length;
+      const centered = Float32Array.from(pixels,v=>v-mean);
+      return {centered,energy:centered.reduce((sum,v)=>sum+v*v,0)};
+    });
+    let best = 0;
+    for (const dy of [0,-.004,.004]) {
+      for (const dx of [0,-.004,.004]) {
+        const x = (region.x+dx)*f.width, y = (region.y+dy)*f.height;
+        screenLayoutContext.drawImage(f,x,y,region.w*f.width,region.h*f.height,0,0,width,height);
+        const rgba = screenLayoutContext.getImageData(0,0,width,height).data;
+        const gray = new Float32Array(width*height);
+        let sum = 0, squares = 0;
+        for (let i=0;i<gray.length;i++) {
+          const j = i*4, v = gray[i] = .299*rgba[j]+.587*rgba[j+1]+.114*rgba[j+2];
+          sum += v;
+          squares += v*v;
+        }
+        const energy = squares-sum*sum/gray.length;
+        if (energy < gray.length*36) continue;
+        for (const {centered,energy:reference} of templates) {
+          let product = 0;
+          for (let i=0;i<gray.length;i++) product += gray[i]*centered[i];
+          best = Math.max(best,product/Math.sqrt(energy*reference));
+          if (best >= .94) return best;
+        }
+      }
+    }
+    return best;
+  }
+
   async function processFrame(f) {
     if (escRequest && Date.now() > escRequest.until) escTimeout();
     // 화면을 분류하는 두 영역은 매 프레임 확인하고, 확인된 화면의 상세 판독만 실행한다.
     const escRegion = gameRegion(f,ESC_TITLE_REGION);
-    const menu = await readRegion(f,escRegion);
-    const hud = await readRegion(f,gameRegion(f,RAID_HUD_REGION),true);
-    if (await scanCharacterEsc(f,menu,escRegion)) return;
+    const escScore = screenLayoutScore(f,escRegion,ESC_LAYOUT);
+    const hudScore = screenLayoutScore(f,gameRegion(f,RAID_LAYOUT_REGION),RAID_LAYOUT);
+    const menu = escScore >= .78 ? '' : await readRegion(f,escRegion);
+    if (await scanCharacterEsc(f,menu,escRegion,escScore)) return;
     // 입장창 뒤의 HUD는 입장창이 사라진 다음에 처리한다.
-    if (!dialogOpen && await checkHud(f,hud)) return;
+    if (!dialogOpen && await checkHud(f,undefined,hudScore)) return;
     const dialogRegion = gameRegion(f, DIALOG_REGION);
     const dialogText = await readRegion(f, dialogRegion);
     const dialog = parseDialog(dialogText);
@@ -396,13 +440,14 @@
   }
 
   // 레이드 안 왼쪽 위를 한 번 읽어 두 감시(골드 알림 / 레이드 끝)에 같이 쓴다. 레이드 안 화면(골드 줄이나 레이드 이름)이 보이면 true.
-  async function checkHud(f, hud) {
+  async function checkHud(f, hud, layoutScore = 0) {
     if (rosterWatch && Date.now() >= rosterWatch.until && !document.getElementById('shareTempConfirm')) finishRosterWatch('30초 동안 명단을 확정하지 못함', true);
     hud ??= await readRegion(f,gameRegion(f,RAID_HUD_REGION),true);
     const lines = (hud.data && hud.data.lines) || [];
     const gold = goldFromHud(f, hud);
     if (goldWatch) checkGoldSetting(gold);
     const titleKey = lines.map(l => gameRaidKey(l.text)).find(Boolean) || null;
+    const matchingLayout = layoutScore >= .80;
     const watch = endWatch;
     let buttonText;
     if (titleKey && !gold) {
@@ -433,7 +478,7 @@
     if (endWatch && (endWatch.inRaid || activeHud)) await checkEnd(f, activeHud ? titleKey : null, buttonText);
     if (activeHud && !gold && endWatch?.inRaid && !rosterWatch) startRosterWatch(titleKey);
     if (rosterWatch && activeHud && titleKey === rosterWatch.famKey) await readInRaidParty(f);
-    return activeHud;
+    return activeHud || matchingLayout;
   }
 
   // 레이드 이름 아래 버튼만(중단하기/재시작/던전 진행/나가기). 큰 화면에서 막 클리어한 직후의 회색 "나가기"는
@@ -1783,9 +1828,9 @@
     return /게임[메매베]뉴/.test(title.replace(/[^가-힣]/g,''));
   }
 
-  async function scanCharacterEsc(f,menu,region) {
+  async function scanCharacterEsc(f,menu,region,layoutScore = 0) {
     const user = selectedUser, currentStream = stream;
-    if (!isEscMenu(menu)) {
+    if (layoutScore < .78 && !isEscMenu(menu)) {
       escOcrCandidate = null;
       // 빈 화면마다 기록하지 않고, 메뉴 일부가 읽힌 프레임만 보존한다.
       if (recOn() && /게임|메뉴/.test(menu) && lastEscSample !== menu) {
@@ -1795,7 +1840,7 @@
       return false;
     }
     if (!user) return true;
-    const name = await escName(f,menu);
+    const name = await escName(f,menu || '게임 메뉴 화면 '+Math.round(layoutScore*100)+'%');
     if (name && stream === currentStream && selectedUser === user) {
       acceptEscCharacter(name);
       if (escRequest) await scanEsc(name,f);
