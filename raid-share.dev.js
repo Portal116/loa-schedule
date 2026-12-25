@@ -655,10 +655,14 @@
     if (!familyRows(famKey).length) return {verdict:'none',reason:'골드 보상 대상 아님'};
     if (!diffKey || !familyRows(famKey).some(r => normalizeDiff(r.diff) === diffKey))
       return {verdict:'unsure', why:'입장 난이도를 확인해 주세요',reason:'난이도 미확인'};
-    if (raidChars.get(charName)?.[gateColumns[famKey]] === raidWeek())
-      return {verdict:'none',reason:'1관문 골드 차감 기록 있음'};
+    if (['paid','skip'].includes(payoutState(charName,famKey)))
+      return {verdict:'none',reason:'이번 주 골드 선택 기록 있음'};
     if (!combatPower(charName)) return {verdict:'unsure',reason:'전투력 미확인',why:'전투력 미확인'};
-    const cur = raidEntry(famKey, diffKey);
+    const plan = scheduledPendingRow(charName,famKey);
+    const variants=familyRows(famKey,charName).filter(r=>normalizeDiff(r.diff)===diffKey);
+    const cur=variants.find(r=>r.mode===plan?.mode) || variants[0];
+    if (!plan && variants.some(r=>r.trade!==cur.trade))
+      return {verdict:'unsure',why:'동료·파티 보상이 달라요. 모드를 확인해 주세요.',reason:'모드 미확인'};
     const curPayout = cur ? cur.payout : 0;
     // 다른 레이드: 일정표에 편성(미완료)돼 있으면 그 블록의 실제 난이도, 아니면 갈 수 있는 난이도 후보
     // (최고 난이도 + 난이도 3개짜리 레이드는 최상위를 갈 수 있을 때 2번째 난이도까지)로 본다.
@@ -668,7 +672,7 @@
       if (def.key === famKey) return;
       const s = scheduledPendingRow(charName, def.key);
       if (s && s.power > combatPower(charName)) return;
-      const opts = s ? [s] : candidateDiffs(def.key, combatPower(c.name));
+      const opts = s ? [s] : candidateDiffs(def.key, combatPower(c.name),charName);
       if (!opts.length || opts[0].payout <= curPayout) return;
       const alt = opts[1] && opts[1].payout <= curPayout ? opts[1] : null;
       higher.push({ ...opts[0], scheduled: !!s, alt });
@@ -716,30 +720,22 @@
   }
 
   // ─── 레이드 금액 도우미 (Raid_Info) ─────────────────────────
-  function rowEntry(r) {
-    return { power:r.power, key: getRaidFamilyKey(r.name), diff: (r.diff || '').trim(),
-      payout: parseGoldNum(r.goldTotal), trade: parseGoldNum(r.goldTrade), bound: parseGoldNum(r.goldBound) };
+  function rowEntry(r,charName) {
+    const c=characterPoolData.find(x=>x.name===charName);
+    const payout=parseGoldNum(r.goldTotal);
+    const trade=c && goldAccount(c).boundOnly ? 0 : parseGoldNum(r.goldTrade);
+    return {power:r.power,key:getRaidFamilyKey(r.name),mode:r.mode,diff:r.diff.trim(),payout,trade,bound:payout-trade};
   }
-  function familyRows(key) {
-    return [...new Map(raidInfoData.filter(r => getRaidFamilyKey(r.name) === key).map(r=>[r.diff,rowEntry(r)])).values()].sort((a, b) => (a.power - b.power) || (a.payout - b.payout));
+  function familyRows(key,charName) {
+    return raidInfoData.filter(r=>getRaidFamilyKey(r.name)===key).map(r=>rowEntry(r,charName));
   }
-  // 그 레벨에서 고려할 난이도(비싼 순): 갈 수 있는 최고 난이도, 그리고 난이도가 3개인 레이드는 최상위 난이도를
-  // 갈 수 있을 때 2번째 난이도까지(빡세서 한 단계 낮춰 가는 경우 - 2026-11-15 사용자 규칙).
-  function candidateDiffs(key, power) {
-    const rows = familyRows(key);
-    const ok = rows.filter(r => power && power >= r.power);
-    if (!ok.length) return [];
-    const top = ok[ok.length - 1];
-    if (rows.length >= 3 && top === rows[rows.length - 1] && ok.length >= 2) return [top, ok[ok.length - 2]];
-    return [top];
-  }
-  // 입장한 레이드+난이도. 난이도를 못 읽었으면 그 레벨 최고 난이도로 본다.
-  function raidEntry(key, diffKey) {
-    return familyRows(key).find(r => normalizeDiff(r.diff) === diffKey) || null;
+  function candidateDiffs(key,power,charName) {
+    const rows=familyRows(key,charName).filter(r=>power>=r.power).sort((a,b)=>b.payout-a.payout||b.trade-a.trade);
+    return rows.filter((r,i)=>rows.findIndex(x=>x.diff===r.diff)===i).slice(0,2);
   }
   function man(v) { return `${(v / 10000).toFixed(1).replace(/\.0$/, '')}만`; }
   function diffName(e) { return e.diff.replace('나이트메어', '나메').replace('단계', '단'); }
-  function raidLabelOf(e) { return `${RAID_SHORT_NAME[e.key] || e.key} ${diffName(e)}`; }
+  function raidLabelOf(e) { return `${RAID_SHORT_NAME[e.key] || e.key} ${e.mode} ${diffName(e)}`; }
   function raidLineOf(e) {
     const kind = e.bound > 0 ? (e.trade > 0 ? '유통+귀속' : '귀속') : '유통';
     return `${raidLabelOf(e)} ${man(e.payout)} (${kind})`;
@@ -747,7 +743,7 @@
 
   function isDoneThisWeek(charName, key) {
     const st = getCharRaidStatus(charName, key);
-    return st === 'V' || st === 'W' || raidChars.get(charName)?.[gateColumns[key]] === raidWeek();
+    return st === 'V' || st === 'W' || ['paid','skip'].includes(payoutState(charName,key));
   }
 
   // 일정표에 이 캐릭터가 편성돼 있고 아직 완료 안 된 그 계열 블록의 레이드+난이도(여럿이면 비싼 것). 없으면 null.
@@ -758,7 +754,7 @@
       const s = getRaidStatusFor(i.sheetId, i.blockIndex, i.rawRaidTitle);
       if (s && s.status === '완료') return;
       const match = getBlockRaidRow(i.raidTitle);
-      const row = match ? rowEntry(match) : null;
+      const row = match ? rowEntry(match,charName) : null;
       if (row && (!best || row.payout > best.payout)) best = row;
     });
     return best;
