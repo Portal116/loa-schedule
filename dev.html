@@ -329,11 +329,11 @@
         <div id="goldLegendItems" class="hidden md:contents mt-2 max-md:space-y-1.5">
           <div class="flex items-center space-x-1.5">
             <span class="inline-block w-4 h-4 rounded-full bg-amber-500 text-[10px] text-amber-950 font-bold text-center leading-4">G</span>
-            <span>골드 획득 (주간 상위 2개 레이드)</span>
+            <span>골드 추천 또는 수령 기록</span>
           </div>
           <div class="flex items-center space-x-1.5">
             <span class="inline-block w-4 h-4 rounded-full bg-cyan-600 text-[10px] text-white font-bold text-center leading-4">?</span>
-            <span>선택 구간 (둘 중 하나만 골드 획득)</span>
+            <span>남은 횟수 안에서 선택</span>
           </div>
           <div class="flex items-center space-x-1.5">
             <span class="inline-block w-4 h-4 rounded-full bg-gray-700 text-[10px] text-red-500 font-bold text-center leading-4">✕</span>
@@ -487,7 +487,7 @@
             <select id="rewardMode" aria-label="레이드 모드" class="bg-gray-900 border border-gray-700 rounded p-1.5"><option value="">모든 모드</option><option>동료</option><option>파티</option></select>
             <label><input type="checkbox" id="rewardBound"> 전액 귀속</label>
           </div>
-          <p class="text-xs text-gray-400 mt-3">주간 골드 보상은 캐릭터당 2개 레이드까지 받을 수 있어요. 같은 레이드의 동료·파티는 횟수를 공유하고 1관문 완료 시 1회 차감돼요.</p>
+          <p class="text-xs text-gray-400 mt-3">주간 골드 보상은 캐릭터당 2개 레이드까지 받을 수 있어요. 동료와 파티는 같은 레이드로 계산해요. 1관문에서 골드를 받았다면 [캐릭터 현황]의 [주간 골드]에 한 번만 기록해 주세요.</p>
         </div>
         <div class="overflow-x-auto">
           <table class="w-full whitespace-nowrap text-left text-sm text-gray-300">
@@ -1010,7 +1010,8 @@
             <p class="text-xs text-gray-300 leading-relaxed mb-1.5">주간 골드는 캐릭터당 <strong>2개 레이드</strong>까지만 받습니다.</p>
             <ul class="text-xs text-gray-300 space-y-1 list-disc pl-4">
               <li><span class="inline-block w-4 h-4 rounded-full bg-amber-500 text-[10px] text-amber-950 font-bold text-center leading-4 align-middle">G</span> : 골드 추천 또는 수령 기록이 있는 일정</li>
-              <li><span class="inline-block w-4 h-4 rounded-full bg-cyan-600 text-[10px] text-white font-bold text-center leading-4 align-middle">?</span> : 선택 구간. 짝인 레이드와 1칸을 나눠 <strong>둘 중 하나만</strong> 골드가 나옵니다 (마우스를 올리면 짝과 골드 표시)</li>
+              <li><span class="inline-block w-4 h-4 rounded-full bg-cyan-600 text-[10px] text-white font-bold text-center leading-4 align-middle">?</span> : 보상 가치가 비슷한 레이드입니다. 남은 횟수 안에서 선택하세요.</li>
+              <li>회색 물음표는 전투력이나 수령 기록을 확인해야 한다는 뜻입니다.</li>
               <li><span class="inline-block w-4 h-4 rounded-full bg-gray-700 text-[10px] text-red-500 font-bold text-center leading-4 align-middle">✕</span> : 추천 순위 밖이거나 미수령으로 기록한 일정</li>
             </ul>
           </div>
@@ -1023,7 +1024,7 @@
           <div class="bg-[#0d1117] p-3.5 rounded-xl border border-gray-800">
             <h4 class="font-bold text-xs mb-1.5 text-yellow-400">Q. [캐릭터 현황] 탭의 레이드 뱃지는 무슨 의미인가요?</h4>
             <ul class="text-xs text-gray-300 space-y-1 list-disc pl-4">
-              <li><strong>색상 = 골드 여부</strong> : <span class="text-amber-300">호박색</span> 확정 / <span class="text-cyan-300">청록색</span> 선택 구간 / <span class="text-gray-400">회색</span> 골드 대상 아님</li>
+              <li><strong>색상 = 골드 여부</strong> : <span class="text-amber-300">호박색</span> 추천 또는 수령 / <span class="text-cyan-300">청록색</span> 선택 구간 / <span class="text-gray-400">회색</span> 추천 제외, 미수령 또는 정보 부족</li>
               <li><strong>테두리 = 체크 출처</strong> : 실선은 일정표 자동 (해제 불가) / 점선은 수동 체크 (클릭 시 취소)</li>
               <li><strong>속이 빈 뱃지</strong> : 미완료</li>
               <li>전투력 수치를 누르면 해당 캐릭터의 프로필을 다시 조회합니다.</li>
@@ -1037,10 +1038,19 @@
             </p>
           </div>
           <div class="bg-[#0d1117] p-3.5 rounded-xl border border-gray-800">
-            <h4 class="font-bold text-xs mb-1.5 text-yellow-400">Q. 캐릭터 이름 옆의 (1/2)은 무엇인가요?</h4>
+            <h4 class="font-bold text-xs mb-1.5 text-yellow-400">Q. 골드 캐릭터는 어떻게 바꾸나요?</h4>
+            <p class="text-xs text-gray-300 leading-relaxed">
+              상단 강조에서 본인을 고른 뒤 [캐릭터 현황]에서 전투력 옆의 지정 버튼을 누르세요. 6명을 모두 지정했다면 기존 캐릭터 한 명을 먼저 해제하세요. 나머지 캐릭터는 전액 귀속으로 계산합니다. 숨긴 캐릭터도 지정 인원에 포함됩니다.
+              대시보드에서 바꿔도 게임 설정은 바뀌지 않으니 게임의 지정 목록과 맞춰 주세요.
+            </p>
+          </div>
+          <div class="bg-[#0d1117] p-3.5 rounded-xl border border-gray-800">
+            <h4 class="font-bold text-xs mb-1.5 text-yellow-400">Q. (1/2)과 레이드 완료 표시가 왜 다른가요?</h4>
             <ul class="text-xs text-gray-300 space-y-1 list-disc pl-4">
-              <li>주간 골드에서 수령으로 기록한 횟수입니다. 1관문에서 골드를 받았다면 수령을 선택하세요. 완료만 체크하면 수령 여부는 미확인으로 남습니다.</li>
-              <li>원정대에서 6명을 지정하면 나머지는 전액 귀속입니다. 지정은 유지되고 주간 수령 기록은 수요일 오전 6시에 초기화됩니다.</li>
+              <li>이름 옆 숫자는 이번 주에 골드를 받았다고 기록한 레이드 수입니다. 캐릭터당 주 2회까지 받습니다.</li>
+              <li>캐릭터 카드에서 [주간 골드]를 펼치고 1관문에서 골드를 받았다면 [수령], 받지 않았다면 [미수령]을 누르세요. 2관문에서 다시 기록할 필요는 없습니다.</li>
+              <li>레이드만 완료하면 수령 여부가 미확인으로 남습니다. 잘못 기록했다면 [해제]를 눌러도 완료 표시는 유지됩니다.</li>
+              <li>수요일 오전 6시에 주간 수령 횟수만 초기화됩니다. 골드 캐릭터 지정은 유지됩니다.</li>
             </ul>
           </div>
           <div class="bg-[#0d1117] p-3.5 rounded-xl border border-gray-800">
@@ -1094,7 +1104,7 @@
           <div class="bg-[#0d1117] p-3.5 rounded-xl border border-gray-800">
             <h4 class="font-bold text-xs mb-1.5 text-yellow-400">Q. 화면 공유가 노란 창(골드 받을지 확인)을 띄워요!</h4>
             <p class="text-xs text-gray-300 leading-relaxed">
-              더 비싼 레이드 중 일정표에도 이번 주 기록에도 없는 게 있으면, 거기서 골드를 받을지 몰라서 직접 판단하도록 알려 줍니다. 이번 주에 이미 다녀온 레이드는 캐릭터 현황에서 그 칸을 눌러 체크해 두면 다음부터 정확하게 알려 줍니다.<br>
+              더 비싼 레이드 중 일정표에도 이번 주 기록에도 없는 게 있으면, 거기서 골드를 받을지 몰라서 직접 판단하도록 알려 줍니다. 이미 다녀온 레이드는 [캐릭터 현황]에서 완료를 체크하고 [주간 골드]에서 수령 여부도 기록해 주세요.<br>
               화면 공유를 켠 채로 일정표에 없는 레이드에 들어가면 자동으로 체크됩니다. 게임 메뉴(ESC) 오른쪽 목록에 레이드를 넣어 두셨다면, 메뉴를 연 채 상태 바의 [ESC 읽기]를 누르면 그 목록대로 맞춰 줍니다.
             </p>
           </div>
@@ -1113,13 +1123,14 @@
           <div class="bg-[#0d1117] p-3.5 rounded-xl border border-gray-800">
             <h4 class="font-bold text-xs mb-1.5 text-yellow-400">Q. [레이드 추가]는 어떻게 쓰나요?</h4>
             <p class="text-xs text-gray-300 leading-relaxed">
-              원하는 조를 선택해서 새 레이드 회차를 통째로 등록할 수 있습니다. 목록에는 [토요일 고정]과 본인이 속한 서브그룹만 뜨고, "새 그룹에 추가"를 고르면 새 서브그룹이 만들어집니다. 조는 레이드를 어디에 넣을지만 정하는 것이고 고르는 방법은 모두 같습니다 - 아무 캐릭터나 고를 수 있지만 한 사람당 캐릭터 1명씩만(본/부 계정 포함) 넣을 수 있고, 동료는 1명, 파티는 최소 2명부터 추가할 수 있습니다. 기존 서브그룹에 넣을 때는 그 조의 조원이 1명 이상 포함돼야 합니다. 캐릭터 목록 위에서 유저를 고르면 그 사람 캐릭터만 보이고, 계정이 여러 개인 사람은 계정까지 고를 수 있습니다.
+              상단 강조에서 본인을 고르고 [레이드 추가]를 누르세요. 처음에는 [토요일 고정] 또는 [새 그룹에 추가]를 선택하세요. 빈 서브그룹은 첫 편성이 생기면 다시 표시됩니다. 일회성으로 바로 시작하려면 [임시 레이드]를 고르세요.<br>
+              동료는 1명, 파티는 최소 2명부터 등록할 수 있습니다. 본계정과 부계정을 합쳐 한 사람당 한 캐릭터만 선택하세요. 기존 서브그룹에 추가할 때는 해당 조원이 한 명 이상 필요합니다.
             </p>
           </div>
           <div class="bg-[#0d1117] p-3.5 rounded-xl border border-gray-800">
-            <h4 class="font-bold text-xs mb-1.5 text-yellow-400">Q. 서브그룹 탭 옆 날짜는 어떻게 바꾸나요?</h4>
+            <h4 class="font-bold text-xs mb-1.5 text-yellow-400">Q. 서브그룹의 기본 요일은 어떻게 바꾸나요?</h4>
             <p class="text-xs text-gray-300 leading-relaxed">
-              날짜 텍스트를 클릭하면 이 조가 레이드하는 요일을 바꿀 수 있습니다. 탭에 표시되는 날짜 계산에만 쓰이고 실제 일정에는 영향을 주지 않습니다.
+              탭 옆 요일을 눌러 기본 요일을 바꿀 수 있습니다. 다른 날에 진행해도 기본 요일을 바꿀 필요는 없습니다. 참여 상태는 실제로 진행을 시작한 날짜를 기준으로 반영합니다.
             </p>
           </div>
           <div class="bg-[#0d1117] p-3.5 rounded-xl border border-gray-800">
@@ -3039,7 +3050,7 @@
       if (!currentSheet || currentSheet.blocks.length === 0) {
         container.innerHTML = `
           <div class="text-center py-20 text-gray-500 card-bg rounded-xl">
-            편성된 레이드 일정이 없습니다.
+            편성된 레이드 일정이 없습니다.<br><span class="text-xs">상단에서 본인을 강조한 뒤 [레이드 추가]로 첫 일정을 등록하세요.</span>
           </div>
         `;
         return;
