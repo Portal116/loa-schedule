@@ -48,7 +48,11 @@
   let captureLayout = null;
   let endWatch = null;                 // { famKey, diffKey, charName, wild, until } 레이드 끝("나가기") 대기
   const rememberedCharacters = new Map();
-  let escOcrCandidate = null, lastEscSample = '';
+  let escOcrCandidate = null;
+  let lastEscTitle = null, lastEscName = '', lastEscNameAt = 0;
+  let lastShareRoute = null, lastHudDiagnostic = null;
+  let lastSlowFrameAt = -Infinity;
+  const ESC_LAYOUT_THRESHOLD = .78;
   const ESC_TITLE_REGION = {x:.444,y:.073,w:.112,h:.057};
   // 게임 캡처에서 얻은 소형 명암 표본. 화면 분류에만 사용한다.
   const ESC_LAYOUT = { width:36,height:12,samples:['ExYPFRQTFRQXGBocHR8hIiUuMyMgHxwbGBgXFRMTERUSERESFhUSFhIYFRgaHB0fISUnLSsxNyQxJSAeHBwaGBcXFBIUExkSFhQZUF1bbs/eNCCnry1Q3DM0PS9dZU25rtYcqaQYGBYXFBQVHRYcLyP0MMr1LNBQPNxA8TAsLi3zRvCRavMef38bGhsWHhUdFRgUHhv2OMv2JfglKvJE8TIoMS31UO6/ZvQgi4EfHBsiGRobFSAYIyfLbsr0IZSloaJC7S8wPC33R++XZfQyK9TT09iEICcaGBwbHvUeN8r0JSpLMTM7nTA3SDDwS/GPavMvXVlSV09VFh0aGhsfgSIcOczzJTvF29bX9TBIcjJDdnOQbvQzN69uhpUtHBobIB4kICAkOcv3Kz6yfT5T8zE/ZzAtWk+bf/Q4GqdeeI8bGxgdKCAsIyMkN8vzXz6suqm29SsrRSkpd2KmhfExK75ogZEcHRkjLCU0MSwmKSs0ZXRoRnNndSwrPCN9h2pwbSU6YCkfHx0lKjUxMSoyJjtLT0dmQXZyY2ePmjN0PlZXiXqMTUBybCsgLFpONCVJ','FRgVFxUaFRUcHBwcISIiIjIyNS4iIhwcHBwbFRUVFRYVFRUVGBUaFR0VHBwcHCIiJSgtMTI5OC0uIyIiHhwcHBsVFRUZFRsVGhUY9vb0yUb1Ipnb9jCHuS4tM0f29qr2VL0c9SAcHBgVFRUVFhoVIyLrwEH1JfYncrGBtC4rKy72ba/2TbUf9RwcHBwcKRUeFSAbHj7x8EX1J/YngquEuS4uLzL2fvb2TrUk9R8cHBwmHBUdFRYdHPMgwkb1J3nu9TyKui8xMDD2hbH2TrU2IiEgIx0cHB8cHhwj5lUiw0X1Jz1iT1dtXzQ9OTL27q32cMJi9vb29vbmHCEcKBwlIiIiwlr1KE/2MzSKuV+Gf2RUUyz2TcAiHfY66CMcHB8cKSEiIiIiwk31Uyv2Q0CTuy09MC5BXTL2brtGHPYd6CMcHBwcJiQiIiIn4rznbV2r6ebqtSsrKSdfeTTqwOBFUeU95GYcHBwcIiYnQDxFMzJyOXhnP299kC5GKS2HlFqXVidrWxwcI1RAQyYjKScyK0RQXVddR3R9c3KXnj2aM4WTkoKZQ3d3bUolYllPIiUv'] };
@@ -103,7 +107,11 @@
     partyReadRequested = false;
     confirmedLobbyRosters.clear();
     escOcrCandidate = null;
-    lastEscSample = '';
+    lastEscTitle = null;
+    lastEscName = '';
+    lastEscNameAt = 0;
+    lastShareRoute = lastHudDiagnostic = null;
+    lastSlowFrameAt = -Infinity;
     detectedSelf = null;
     lastLobbyRecord = '';
     partyShots.length = 0;
@@ -125,6 +133,7 @@
   async function onTick() {
     if (!stream || busy || !video || !video.videoWidth) return;
     busy = true;
+    const started = performance.now();
     try {
       grabFrame();
       if (partyReadRequested) {
@@ -134,6 +143,11 @@
     } catch (e) {
       log('오류: ' + (e && e.message ? e.message : e));
     } finally {
+      const elapsed = performance.now()-started;
+      if (elapsed > TICK_MS && recOn() && started-lastSlowFrameAt > 30000) {
+        lastSlowFrameAt = started;
+        rec('slow-frame',{elapsedMs:Math.round(elapsed),intervalMs:TICK_MS,route:lastShareRoute?.route});
+      }
       busy = false;
     }
   }
@@ -185,19 +199,46 @@
     return best;
   }
 
+  function recordShareRoute(route, escScore, hudScore) {
+    if (!recOn()) return;
+    const now = Date.now();
+    if (lastShareRoute?.route === route && now-lastShareRoute.at < 30000) return;
+    lastShareRoute = {route,at:now};
+    rec('screen-route',{route,escScore:Math.round(escScore*100),hudScore:Math.round(hudScore*100),
+      raid:endWatch?.famKey,character:endWatch?.charName});
+  }
+
+  function recordHudDiagnostic(f, hud, layoutScore, titleKey, buttonText, gold, activeHud) {
+    if (!recOn() || !(endWatch || titleKey || gold || layoutScore >= .55)) return;
+    const now = Date.now();
+    const signature = JSON.stringify([titleKey,Math.round(layoutScore*10),!!activeHud,gold?.state,hasRaidProgressButton(buttonText || ''),hasExitText(buttonText)]);
+    if (lastHudDiagnostic && now-lastHudDiagnostic.at < (lastHudDiagnostic.signature === signature ? 20000 : 4000)) return;
+    lastHudDiagnostic = {signature,at:now};
+    const region = gameRegion(f,RAID_HUD_REGION);
+    rec('hud-diagnostic',{score:Math.round(layoutScore*100),titleKey,text:hud.text,buttonText,goldState:gold?.state,
+      active:activeHud,region,img:shot(f,region,480)});
+  }
+
   async function processFrame(f) {
     if (escRequest && Date.now() > escRequest.until) escTimeout();
     // 화면을 분류하는 두 영역은 매 프레임 확인하고, 확인된 화면의 상세 판독만 실행한다.
     const escRegion = gameRegion(f,ESC_TITLE_REGION);
     const escScore = screenLayoutScore(f,escRegion,ESC_LAYOUT);
     const hudScore = screenLayoutScore(f,gameRegion(f,RAID_LAYOUT_REGION),RAID_LAYOUT);
-    const menu = escScore >= .78 ? '' : await readRegion(f,escRegion);
-    if (await scanCharacterEsc(f,menu,escRegion,escScore)) return;
+    const menu = escScore >= ESC_LAYOUT_THRESHOLD ? null : await readRegion(f,escRegion);
+    if (await scanCharacterEsc(f,menu,escRegion,escScore)) {
+      recordShareRoute('esc',escScore,hudScore);
+      return;
+    }
     // 입장창 뒤의 HUD는 입장창이 사라진 다음에 처리한다.
-    if (!dialogOpen && await checkHud(f,undefined,hudScore)) return;
+    if (!dialogOpen && await checkHud(f,undefined,hudScore)) {
+      recordShareRoute('raid',escScore,hudScore);
+      return;
+    }
     const dialogRegion = gameRegion(f, DIALOG_REGION);
     const dialogText = await readRegion(f, dialogRegion);
     const dialog = parseDialog(dialogText);
+    recordShareRoute(dialog ? 'entry' : 'lobby',escScore,hudScore);
     if (!dialog && recOn() && Date.now() - lastEntrySample >= 15000 &&
         /입장|골드보상|하시겠습니까/.test(dialogText.replace(/\s/g, ''))) {
       lastEntrySample = Date.now();
@@ -455,6 +496,7 @@
     }
     const activeHud = !!titleKey && (!!gold || hasRaidProgressButton(buttonText || '') ||
       (watch?.inRaid && titleKey === watch.famKey && hasExitText(buttonText)));
+    recordHudDiagnostic(f,hud,layoutScore,titleKey,buttonText,gold,activeHud);
     if (activeHud && !watch && !goldWatch && await canRecoverEndWatch(f,titleKey,buttonText)) {
       const diffKey = lines.map(l => gameDiffKey(l.text)).find(Boolean) || null;
       beginRaid({ famKey: titleKey, raidName: raidShort(titleKey), diffKey, diffText: '', left: null }, true);
@@ -1790,7 +1832,7 @@
     rememberedCharacters.set(selectedUser,{name,source});
   }
 
-  async function escName(f, menuText = '') {
+  async function escName(f) {
     const region = gameRegion(f,ESC_NAME_REGION);
     const text = await readRegion(f,region);
     const lines = text.split('\n').map(line => line.replace(/[^0-9A-Za-z가-힣]/g,'')).filter(Boolean);
@@ -1802,13 +1844,10 @@
     if (!name && candidate && escOcrCandidate?.name === candidate &&
         escOcrCandidate.user === selectedUser && Date.now()-escOcrCandidate.at < 12000) name = candidate;
     escOcrCandidate = candidate ? {name:candidate,user:selectedUser,at:Date.now()} : null;
-    if (recOn()) {
-      const signature = JSON.stringify([selectedUser,menuText,text,name]);
-      if (signature !== lastEscSample) {
-        lastEscSample = signature;
-        rec('esc-character',{menu:menuText,text,name,candidate,img:shot(f,region,360)});
-      }
-    }
+    const outcome = name ? (candidate ? 'corrected' : 'exact') :
+      !own.length ? 'no-account-characters' : !lines.length ? 'empty' :
+      exact.length > 1 || corrected.length > 1 ? 'ambiguous' : candidate ? 'awaiting-confirmation' : 'no-match';
+    recordEscName(f,region,{text,name,candidates:[...exact,...corrected],outcome});
     return name;
   }
 
@@ -1828,19 +1867,44 @@
     return /게임[메매베]뉴/.test(title.replace(/[^가-힣]/g,''));
   }
 
+  function recordEscTitle(f, region, layoutScore, text, method) {
+    if (!recOn()) return;
+    const score = Math.round(layoutScore*100);
+    const near = layoutScore >= .55 || /게임|메뉴/.test(text || '');
+    const signature = JSON.stringify([method,method === 'unrecognized' && !near ? '' : text]);
+    const now = Date.now();
+    if (lastEscTitle?.signature === signature && now-lastEscTitle.at < 30000) return;
+    if (method === 'unrecognized' && lastEscTitle?.method === method && !near && now-lastEscTitle.at < 30000) return;
+    lastEscTitle = {signature,at:now,method};
+    rec('esc-title',{method,score,threshold:ESC_LAYOUT_THRESHOLD*100,text,region,
+      width:f.width,height:f.height,img:shot(f,region,360)});
+  }
+
+  function recordEscName(f, region, result) {
+    if (!recOn()) return;
+    const signature = JSON.stringify([selectedUser,lastEscTitle?.at,result]);
+    const now = Date.now();
+    if (signature === lastEscName && now-lastEscNameAt < 10000) return;
+    lastEscName = signature;
+    lastEscNameAt = now;
+    rec('esc-name',{titleAt:lastEscTitle?.at,selectedUser,...result,region,
+      img:result.outcome === 'no-selected-user' ? undefined : shot(f,region,360)});
+  }
+
   async function scanCharacterEsc(f,menu,region,layoutScore = 0) {
     const user = selectedUser, currentStream = stream;
-    if (layoutScore < .78 && !isEscMenu(menu)) {
+    const method = layoutScore >= ESC_LAYOUT_THRESHOLD ? 'image' : isEscMenu(menu || '') ? 'ocr' : 'unrecognized';
+    recordEscTitle(f,region,layoutScore,menu,method);
+    if (method === 'unrecognized') {
       escOcrCandidate = null;
-      // 빈 화면마다 기록하지 않고, 메뉴 일부가 읽힌 프레임만 보존한다.
-      if (recOn() && /게임|메뉴/.test(menu) && lastEscSample !== menu) {
-        lastEscSample = menu;
-        rec('esc-menu-candidate',{text:menu,img:shot(f,region,360)});
-      }
+      lastEscName = '';
       return false;
     }
-    if (!user) return true;
-    const name = await escName(f,menu || '게임 메뉴 화면 '+Math.round(layoutScore*100)+'%');
+    if (!user) {
+      recordEscName(f,gameRegion(f,ESC_NAME_REGION),{outcome:'no-selected-user'});
+      return true;
+    }
+    const name = await escName(f);
     if (name && stream === currentStream && selectedUser === user) {
       acceptEscCharacter(name);
       if (escRequest) await scanEsc(name,f);
