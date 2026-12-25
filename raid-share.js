@@ -95,6 +95,7 @@
     captureLayout = null;
     lastEntrySample = -Infinity;
     completedRaid = null;
+    document.getElementById('shareTempConfirm')?.remove();
     rosterEntry = null;
     rosterAttempted.clear();
     setHeaderActive(false);
@@ -146,6 +147,20 @@
     if (dialog && !dialogOpen) {
       await scanLobbySelf(f, true);
       await onEntryDialog(dialog, f);
+    } else if (dialog && dialogOpen) {
+      if (dialog.famKey && (!rosterEntry || !endWatch || endWatch.entry !== rosterEntry || rosterEntry.famKey !== dialog.famKey)) await onEntryDialog(dialog, f);
+      if (dialog.famKey && dialog.famKey === rosterEntry?.famKey) {
+        if (!rosterEntry.capacity && dialog.capacity) rosterEntry.capacity = dialog.capacity;
+        if (!rosterEntry.diffKey && dialog.diffKey) {
+          rosterEntry.diffKey = dialog.diffKey;
+          rosterEntry.diffText = dialog.diffText;
+          if (endWatch?.entry === rosterEntry) {
+            endWatch.diffKey = dialog.diffKey;
+            if (endWatch.charName) judgeEntryGold(rosterEntry, endWatch.charName);
+          }
+          log('다음 입장 프레임에서 난이도 확인: ' + dialog.diffText);
+        }
+      }
     }
     if (!dialog && dialogOpen) dialogClosedAt = Date.now();
     dialogOpen = !!dialog;
@@ -259,6 +274,7 @@
         !(famKey && rm && compact.includes('입장하시겠습니까'))) return null;
     return {
       raidName,
+      capacity: Number(text.match(/(?:^|[^0-9])([0-8])\s*\/\s*([48])(?:[^0-9]|$)/m)?.[2]) || 0,
       famKey,
       diffKey: gameDiffKey(diffText),
       diffText,
@@ -296,6 +312,7 @@
     const newEntry = d.famKey && (!rosterEntry || rosterEntry.famKey !== d.famKey || rosterEntry.diffKey !== d.diffKey ||
       Date.now() - dialogClosedAt >= ENTRY_FLICKER_MS);
     if (newEntry) {
+      document.getElementById('shareTempConfirm')?.remove();
       finishRosterWatch('새 입장 창 확인');
       rosterEntry = d;
       rosterAttempted.clear();
@@ -451,6 +468,7 @@
     const region = gameRegion(f, RAID_BUTTON_REGION);
     const text = await readRegion(f, region);
     if (endWatch !== w) return;
+    w.progressButton = hasRaidProgressButton(text);
     let exit = hasExitText(text);
     // 나가기 버튼이 가려지면 실제 결과 패널의 두 문구를 함께 확인한다.
     if (!exit && w.inRaid && !hasRaidProgressButton(text) && w.rearm == null) {
@@ -469,6 +487,7 @@
     }
     endWatch.exitReads = exit ? endWatch.exitReads + 1 : 0;
     if (endWatch.exitReads < END_CONFIRM_READS) return;
+    document.getElementById('shareTempConfirm')?.remove();
     endWatch = null;
     detectedSelf = null;
     partyShots.length = 0;
@@ -1107,9 +1126,14 @@
       (!diffKey || normalizeDiff(t.rawRaidTitle) === diffKey));
     const own = selectedUser ? targets.filter(t => t.slots.some(s => accountName(s.user) === accountName(selectedUser))) : [];
     const target = own.length === 1 ? own[0] : targets.length === 1 ? targets[0] : null;
-    if (!target) return;
-    const capacity = getBlockCapacity(target.block);
+    const entry = rosterEntry;
+    if (!target && (targets.length || !entry || endWatch?.entry !== entry || entry.famKey !== famKey ||
+        !selectedUser || /싱글|동료/.test(entry.diffText))) return;
+    const variants = raidInfoData.filter(r => r.mode === '파티' && getRaidFamilyKey(r.name) === famKey);
+    const capacity = target ? getBlockCapacity(target.block) : entry.capacity;
+    if (!target && !variants.some(r => parseInt(r.partyType,10) === capacity)) return;
     if (capacity !== 4 && capacity !== 8) return;
+    if (!target && !endWatch.progressButton) return;
     const parties = capacity === 4
       ? [{side:'left',region:{x:28/1760,y:331/990,w:164/1760,h:94/990}}]
       : INRAID_PARTIES.slice();
@@ -1117,18 +1141,20 @@
       names: new Set(), reads: 0, texts: new Map()
     })));
     rosterAttempted.add(famKey);
-    rosterWatch = { famKey, target, parties, rows, until: Date.now() + ROSTER_WATCH_MS, attempts: 0 };
+    rosterWatch = { famKey, target, entry, parties, rows, until: Date.now() + ROSTER_WATCH_MS, attempts: 0 };
     log(`레이드 시작 후 참여자 목록 읽기 시작: ${raidShort(famKey)} (${capacity}인, 최대 30초)`);
   }
 
   function finishRosterWatch(reason, incomplete = false) {
     if (!rosterWatch) return;
-    const { famKey, attempts, rows, target } = rosterWatch;
+    const watch = rosterWatch;
+    const { famKey, attempts, rows, target } = watch;
     rosterWatch = null;
     const confirmed = rows.map(party => party.filter(row => row.reads >= ROSTER_NAME_READS).length);
     log(`레이드 안 참여자 목록 읽기 종료: ${reason} (${confirmed.map(n => `${n}/4`).join(', ')})`);
     rec('roster-finish', { famKey, attempts, confirmed, reason });
     if (!incomplete || !isAdminModeActive()) return;
+    if (!target) { openTempConfirm(watch); return; }
     const rosterNames = target.slots.map(s => s.name).concat(target.block.slots.map(s => s.name));
     const items = [];
     const seen = new Set();
@@ -1147,6 +1173,87 @@
       }
     }
     openPartyConfirm(famKey, reason, items, target);
+  }
+
+  function openTempConfirm(watch) {
+    const entry = watch.entry, user = selectedUser;
+    if (!user || endWatch?.entry !== entry || document.getElementById('shareTempConfirm')) return;
+    const rows = watch.rows.flat();
+    const variants = raidInfoData.filter(r => r.mode === '파티' && getRaidFamilyKey(r.name) === entry.famKey &&
+      parseInt(r.partyType, 10) === rows.length);
+    const panel = document.createElement('dialog');
+    panel.id = 'shareTempConfirm';
+    panel.className = 'm-auto w-full max-w-md max-h-[90vh] overflow-auto rounded-xl bg-gray-900 text-gray-100 p-4';
+    panel.innerHTML = '<h3 class="font-bold mb-3">임시 레이드 참여 확인</h3><div class="space-y-2"></div><p class="my-2 text-amber-400 text-xs" role="status"></p><footer class="flex justify-end gap-4"><button>취소</button><button class="text-yellow-400">확인 · 진행 시작</button></footer>';
+    const fields = panel.querySelector('div'), message = panel.querySelector('p');
+    function field(label) {
+      const line = document.createElement('label');
+      line.className = 'grid grid-cols-2 items-center gap-2 text-sm';
+      const caption = document.createElement('span');
+      caption.textContent = label;
+      const select = document.createElement('select');
+      select.className = 'min-w-0 bg-gray-800 rounded p-1';
+      line.append(caption, select);
+      fields.append(line);
+      return select;
+    }
+    const difficulty = field(raidShort(entry.famKey));
+    difficulty.add(new Option('난이도 선택', ''));
+    for (const variant of variants) difficulty.add(new Option(variant.diff, variant.diff));
+    difficulty.value = variants.find(r => normalizeDiff(r.diff) === entry.diffKey)?.diff || '';
+    const pool = [...characterPoolData].sort((a,b) => a.name.localeCompare(b.name,'ko'));
+    const slots = rows.map((row,i) => {
+      const text = [...row.texts].sort((a,b) => b[1]-a[1])[0]?.[0] || '';
+      const select = field((i+1)+'번 '+text);
+      select.add(new Option('참여자 선택',''));
+      select.add(new Option('외부 인원','-'));
+      for (const c of pool) select.add(new Option(c.name+' · '+c.user,c.name));
+      if (row.names.size === 1 && row.reads >= ROSTER_NAME_READS) select.value = [...row.names][0];
+      return select;
+    });
+    const self = endWatch.charName;
+    if (self) message.textContent = '확인한 본인 캐릭터 · '+self;
+    const [cancel,confirm] = panel.querySelectorAll('button');
+    cancel.onclick = () => panel.close();
+    panel.onclose = () => panel.remove();
+    panel.oncancel = event => { if (confirm.disabled) event.preventDefault(); };
+    confirm.onclick = async () => {
+      if (!isAdminModeActive() || user !== selectedUser || endWatch?.entry !== entry) { panel.close(); return; }
+      const variant = variants.find(r => r.diff === difficulty.value);
+      const choices = slots.map(s => s.value);
+      if (!variant || choices.includes('')) { message.textContent = '난이도와 각 자리의 캐릭터 또는 외부 인원을 선택하세요.'; return; }
+      const names = choices.filter(n => n !== '-');
+      const chars = names.map(n => pool.find(c => c.name === n));
+      if (!names.length || new Set(chars.map(c => accountName(c.user))).size !== names.length) {
+        message.textContent = '등록 캐릭터를 한 명 이상, 사람마다 한 명씩 선택하세요.'; return;
+      }
+      confirm.disabled = cancel.disabled = true;
+      const {abbrName,abbrDiff} = getAbbrRaidTitleParts(variant.name,variant.diff);
+      try {
+        message.textContent = '임시 레이드 시작 중…';
+        const res = await fetchActionOnce('startScreenTempRaid',{raidName:abbrName,diff:abbrDiff,names,user,capacity:rows.length}, '임시 레이드 시작 중...');
+        rec('temp-raid', {famKey:entry.famKey,diff:variant.diff,names,external:rows.length-names.length,status:res.status});
+        if (res.status !== 'success') {
+          message.textContent = res.message || '저장하지 못했습니다. 다시 확인하세요.';
+          await refreshSheets([TEMP_RAID_SHEET_ID_JS,'Raid_Status'],true);
+          return;
+        }
+        if (endWatch?.entry === entry) {
+          entry.diffKey = endWatch.diffKey = normalizeDiff(variant.diff);
+          entry.diffText = variant.diff;
+          endWatch.scheduled = true;
+          const me = chars.find(c => accountName(c.user) === accountName(user));
+          if (me) endWatch.charName = me.name;
+        }
+        panel.close();
+        await refreshSheets([TEMP_RAID_SHEET_ID_JS,'Raid_Status'],true);
+        renderRaidStatusDependents();
+        setStatus(raidShort(entry.famKey)+' '+variant.diff+' · 임시 레이드 진행중');
+      } finally { confirm.disabled = cancel.disabled = false; }
+    };
+    document.body.append(panel);
+    panel.showModal();
+    beep();
   }
 
   function lineBox(line) {
@@ -1276,6 +1383,7 @@
       finishRosterWatch('이번 레이드 캐릭터와 인식된 명단이 다름', true);
       return;
     }
+    if (!target) { finishRosterWatch('참여자 확인', true); return; }
     finishRosterWatch('모든 파티의 이름을 두 번 이상 확인');
     await applyPartyToRoster(famKey, { at: Date.now(), items: [], names }, target);
   }
