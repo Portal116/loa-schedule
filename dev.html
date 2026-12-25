@@ -482,6 +482,9 @@
         <div class="p-4 border-b border-gray-800">
           <h3 class="font-bold text-white text-base">레이드 입장 조건과 골드 보상</h3>
           <div id="rewardControls" class="flex flex-wrap items-center gap-3 mt-3 text-xs text-gray-300">
+            <select id="rewardCharacter" aria-label="내 캐릭터 또는 직접 입력" class="w-full sm:w-64 min-w-0 max-w-full bg-gray-900 border border-gray-700 rounded p-1.5">
+              <option value="">직접 입력</option>
+            </select>
             <label>전투력 <input id="rewardPower" type="number" min="0" step="any" placeholder="전체" aria-describedby="rewardHint" class="w-24 bg-gray-900 border border-gray-700 rounded px-2 py-1.5"></label>
             <select id="rewardMode" aria-label="레이드 모드" class="bg-gray-900 border border-gray-700 rounded p-1.5"><option value="">모든 모드</option><option>동료</option><option>파티</option></select>
             <label><input type="checkbox" id="rewardBound"> 전액 귀속</label>
@@ -1913,6 +1916,7 @@
         renderActiveTabContent();
         if (currentMainView === 'pool') renderPoolView();
         if (currentMainView === 'links') renderUsefulLinksView();
+        if (currentMainView === 'gold') renderGoldTableView();
       });
 
       fetchSheetData();
@@ -1938,6 +1942,7 @@
       renderTabs();
       renderActiveTabContent();
       renderCurrentRaidsBadge();
+      if (currentMainView === 'gold') renderGoldTableView();
       if (currentMainView === 'pool') {
         const opened=new Set([...document.querySelectorAll('details[data-gold][open]')].map(el=>el.dataset.gold));
         renderPoolView();
@@ -2193,7 +2198,7 @@
 
       // 각 뷰가 실제로 쓰는 시트만 뒤에서 갱신한다
       if (view === 'pool') refreshSheets(['Character_Pool', 'Raid_Status', 'Wild_Clears', 'Raid_Characters']);
-      if (view === 'gold') refreshSheets(['Raid_Info']);
+      if (view === 'gold') refreshSheets(['Raid_Info', 'Character_Pool', 'Raid_Characters']);
       if (view === 'links') refreshSheets(['Members']);
       if (view === 'schedule') refreshSheets(getScheduleRefreshTargets());
     }
@@ -5186,7 +5191,48 @@
       }
     }
 
-    document.getElementById('rewardControls').addEventListener('input', renderGoldTableView);
+    const rewardCharacter = document.getElementById('rewardCharacter');
+    const rewardPower = document.getElementById('rewardPower');
+    const rewardBound = document.getElementById('rewardBound');
+
+    function resetRewardInputs() {
+      rewardPower.value = '';
+      rewardBound.checked = false;
+    }
+
+    // 자동 갱신 또는 강조 변경 시 현재 사용자에게 속한 캐릭터만 유지한다.
+    function syncRewardCharacters() {
+      const previous = rewardCharacter.value;
+      const mine = selectedUser ? characterPoolData.filter(c => matchesUserFilter(c, selectedUser)) : [];
+      mine.sort((a,b) => combatPower(b.name) - combatPower(a.name)
+        || b.currentLevel - a.currentLevel || a.name.localeCompare(b.name, 'ko'));
+      const options = [new Option('직접 입력', '')];
+      for (const c of mine) {
+        const power = combatPower(c.name);
+        const label = [c.name, power ? power.toLocaleString('ko-KR') : '전투력 미확인'];
+        if (goldAccount(c).boundOnly) label.push('전액 귀속');
+        if (hiddenCharNames.has(c.name)) label.push('숨김');
+        options.push(new Option(label.join(' · '), c.name));
+      }
+      rewardCharacter.replaceChildren(...options);
+      const active = mine.find(c => c.name === previous);
+      if (active) {
+        rewardCharacter.value = active.name;
+        rewardPower.value = combatPower(active.name) || '';
+        rewardBound.checked = goldAccount(active).boundOnly;
+      } else if (previous) resetRewardInputs();
+    }
+
+    rewardCharacter.addEventListener('change', () => {
+      if (!rewardCharacter.value) resetRewardInputs();
+      renderGoldTableView();
+    });
+    document.getElementById('rewardControls').addEventListener('input', e => {
+      if (e.target === rewardCharacter) return;
+      // 수동 편집은 시뮬레이션에만 적용하고 캐릭터 기록에는 쓰지 않는다.
+      if (e.target === rewardPower || e.target === rewardBound) rewardCharacter.value = '';
+      renderGoldTableView(false);
+    });
     // 이미 최소 전투력 내림차순인 목록에서 모드별 최고 난이도를 남긴다.
     // 같은 레이드의 두 모드는 주간 횟수를 공유하므로 추천 단계에서만 합친다.
     function markGoldTableRows(rows) {
@@ -5206,11 +5252,11 @@
       }
     }
 
-    function renderGoldTableView() {
-      const input = document.getElementById('rewardPower');
-      const power = input.value === '' ? null : input.valueAsNumber;
+    function renderGoldTableView(syncCharacters = true) {
+      if (syncCharacters) syncRewardCharacters();
+      const power = rewardPower.value === '' ? null : rewardPower.valueAsNumber;
       const mode = document.getElementById('rewardMode').value;
-      const boundOnly = document.getElementById('rewardBound').checked;
+      const boundOnly = rewardBound.checked;
       const fmt = n => n.toLocaleString('ko-KR');
       const body = document.getElementById('goldTableBody');
       const hint = document.getElementById('rewardHint');
@@ -5232,7 +5278,9 @@
       const choices = rows.filter(r => r.pick === '선택').length;
       const remaining = GOLD_SLOT_LIMIT - rows.filter(r => r.pick === '추천').length;
       hint.textContent = power === null
-        ? '전투력을 입력하면 레이드·모드별로 입장 가능한 최고 난이도만 표시하고 주간 골드 레이드 2개를 추천해요.'
+        ? (rewardCharacter.value ? '전투력이 확인되지 않아 전체 난이도를 표시해요. 전투력을 직접 입력해 주세요.'
+          : selectedUser ? '캐릭터를 선택하거나 전투력을 입력하면 레이드·모드별 최고 난이도와 골드 추천을 볼 수 있어요.'
+          : '상단 강조에서 본인을 선택하면 내 캐릭터를 불러와요. 전투력을 직접 입력해도 돼요.')
         : '입장 가능한 최고 난이도만 표시해요. 동료와 파티는 같은 레이드로 계산해요.'
           + (choices ? ' 선택 표시가 있는 ' + choices + '곳 중 ' + remaining + '곳을 고르세요.' : '');
       if (!rows.length) {
@@ -5246,7 +5294,7 @@
             : r.pick ? '<span class="text-cyan-300 text-xs">선택</span>' : '';
           return `<tr class="${recommended ? 'bg-yellow-500/5' : ''} hover:bg-gray-800/40">
             <td class="px-4 py-3 font-semibold text-white">${r.name} ${tag}</td>
-            <td class="px-4 py-3">${r.mode}</td>
+            <td class="px-4 py-3 ${r.mode === '동료' ? 'text-emerald-400' : 'text-sky-400'}">${r.mode}</td>
             <td class="px-4 py-3">${getDifficultyBadge(r.diff)}</td>
             <td class="px-4 py-3 text-right">${r.partyType}</td>
             <td class="px-4 py-3 text-right">${fmt(r.power)}</td>
