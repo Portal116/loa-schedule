@@ -208,7 +208,7 @@
       raid:endWatch?.famKey,character:endWatch?.charName});
   }
 
-  function recordHudDiagnostic(f, hud, layoutScore, titleKey, buttonText, gold, activeHud) {
+  function recordHudDiagnostic(f, hud, layoutScore, titleKey, buttonText, gold, activeHud, evidence) {
     if (!recOn() || !(endWatch || titleKey || gold || layoutScore >= .55)) return;
     const now = Date.now();
     const signature = JSON.stringify([titleKey,Math.round(layoutScore*10),!!activeHud,gold?.state,hasRaidProgressButton(buttonText || ''),hasExitText(buttonText)]);
@@ -216,7 +216,7 @@
     lastHudDiagnostic = {signature,at:now};
     const region = gameRegion(f,RAID_HUD_REGION);
     rec('hud-diagnostic',{score:Math.round(layoutScore*100),titleKey,text:hud.text,buttonText,goldState:gold?.state,
-      active:activeHud,region,img:shot(f,region,480)});
+      active:activeHud,...evidence,region,img:shot(f,region,480)});
   }
 
   async function processFrame(f) {
@@ -480,6 +480,25 @@
     goldWatch = { kind, head, until: Date.now() + GOLD_WATCH_MS, seenHud: false, misses: 0, realerted: false };
   }
 
+  function matchesKnownHudTitle(lines, watch) {
+    if (!watch?.inRaid) return false;
+    const names = [watch.entry.raidName, ...GAME_RAID_ALIASES.filter(([,key])=>key === watch.famKey).map(([name])=>name)]
+      .filter(Boolean).map(name=>name.replace(/[^가-힣]/g,'')).filter(name=>name.length >= 4);
+    return lines.slice(0,3).some(({text})=>{
+      const line = text.replace(/[^가-힣]/g,'');
+      return names.some(name=>{
+        for (let i=0; i<=line.length-name.length; i++) {
+          if (screenOcrEditDistance(name,line.slice(i,i+name.length)) <= 1) return true;
+        }
+        return false;
+      });
+    });
+  }
+
+  function hasHudExit(lines) {
+    return lines.some(({text})=>/^(나가기|낙가기|내가기)$/.test(text.replace(/[^가-힣]/g,'')));
+  }
+
   // 레이드 안 왼쪽 위를 한 번 읽어 두 감시(골드 알림 / 레이드 끝)에 같이 쓴다. 레이드 안 화면(골드 줄이나 레이드 이름)이 보이면 true.
   async function checkHud(f, hud, layoutScore = 0) {
     if (rosterWatch && Date.now() >= rosterWatch.until && !document.getElementById('shareTempConfirm')) finishRosterWatch('30초 동안 명단을 확정하지 못함', true);
@@ -487,16 +506,20 @@
     const lines = (hud.data && hud.data.lines) || [];
     const gold = goldFromHud(f, hud);
     if (goldWatch) checkGoldSetting(gold);
-    const titleKey = lines.map(l => gameRaidKey(l.text)).find(Boolean) || null;
+    const readTitleKey = lines.map(l=>gameRaidKey(l.text)).find(Boolean) || null;
     const matchingLayout = layoutScore >= .80;
     const watch = endWatch;
+    const knownTitle = !readTitleKey && matchesKnownHudTitle(lines,watch);
+    const sameRaid = !!watch && (readTitleKey === watch.famKey || knownTitle);
+    const hudExit = !!watch?.inRaid && sameRaid && hasHudExit(lines);
+    const titleKey = readTitleKey || (knownTitle ? watch.famKey : null);
     let buttonText;
     if (titleKey && !gold) {
       buttonText = await readRegion(f,gameRegion(f,RAID_BUTTON_REGION));
     }
     const activeHud = !!titleKey && (!!gold || hasRaidProgressButton(buttonText || '') ||
-      (watch?.inRaid && titleKey === watch.famKey && hasExitText(buttonText)));
-    recordHudDiagnostic(f,hud,layoutScore,titleKey,buttonText,gold,activeHud);
+      (watch?.inRaid && sameRaid && (matchingLayout || hudExit || hasExitText(buttonText))));
+    recordHudDiagnostic(f,hud,layoutScore,titleKey,buttonText,gold,activeHud,{readTitleKey,knownTitle,hudExit});
     if (activeHud && !watch && !goldWatch && await canRecoverEndWatch(f,titleKey,buttonText)) {
       const diffKey = lines.map(l => gameDiffKey(l.text)).find(Boolean) || null;
       beginRaid({ famKey: titleKey, raidName: raidShort(titleKey), diffKey, diffText: '', left: null }, true);
@@ -517,7 +540,7 @@
       endWatch.goldEditable = !!gold;
     }
     if (activeHud && endWatch && titleKey === endWatch.famKey && gold && !endWatch.charName) await scanOwnPartyName(f,endWatch);
-    if (endWatch && (endWatch.inRaid || activeHud)) await checkEnd(f, activeHud ? titleKey : null, buttonText);
+    if (endWatch && (endWatch.inRaid || activeHud)) await checkEnd(f, readTitleKey || (activeHud ? titleKey : null), buttonText, hudExit);
     if (activeHud && !gold && endWatch?.inRaid && !rosterWatch) startRosterWatch(titleKey);
     if (rosterWatch && activeHud && titleKey === rosterWatch.famKey) await readInRaidParty(f);
     return activeHud || matchingLayout;
@@ -596,7 +619,7 @@
   // 완료 확인창을 취소하면 진행 버튼이 연달아 3번 보인 뒤부터 다시 잡는다.
   // 컷신이나 OCR 누락으로 잠깐 안 보였다 돌아오는 같은 "나가기"는 무시한다.
   const END_REARM_CLEAR = 3;
-  async function checkEnd(f, titleKey, buttonText) {
+  async function checkEnd(f, titleKey, buttonText, hudExit = false) {
     const w = endWatch;
     if (Date.now() > w.until) {
       log(`레이드 끝 감시 그만: ${raidShort(w.famKey)} - 시간 지남`);
@@ -611,7 +634,7 @@
       w.exitReads = 0;
       return;
     }
-    // 전체 HUD OCR은 보상/퀘스트 문구를 섞어 읽을 수 있으므로 종료 판정에서 제외한다.
+    // 전체 HUD의 나가기는 같은 레이드에서 클리어 배너와 함께 잡힌 경우에만 인정한다.
     // 이미 입장·레이드 시작을 확인한 뒤에는 제목 OCR이 잠깐 흔들려도 전용 버튼 영역은 계속 읽는다.
     // 나가기 두 번 또는 최근 던전 클리어 배너와 나가기 한 번을 요구한다.
     const region = gameRegion(f, RAID_BUTTON_REGION);
@@ -620,8 +643,16 @@
     const exitButton = hasExitText(text);
     let exit = exitButton;
     const bannerRegion = gameRegion(f,CLEAR_BANNER_REGION);
-    if (hasRaidProgressButton(text) && w.exitReads) w.clearBannerAt = undefined;
-    if (w.inRaid && w.rearm == null && (exitButton || looksLikeClearBanner(f,bannerRegion))) {
+    const progress = hasRaidProgressButton(text);
+    if (progress && (w.exitReads || w.hudExitAt != null)) {
+      w.clearBannerAt = undefined;
+      w.hudExitAt = undefined;
+    }
+    const hudOnlyExit = hudExit && !progress && w.rearm == null;
+    const now = Date.now();
+    const firstHudExit = hudOnlyExit && !(now-w.hudExitAt <= CLEAR_BANNER_MEMORY_MS);
+    if (hudOnlyExit) w.hudExitAt = now;
+    if (w.inRaid && w.rearm == null && (exitButton || hudOnlyExit || looksLikeClearBanner(f,bannerRegion))) {
       const bannerText = await readRegion(f,bannerRegion);
       if (endWatch !== w) return;
       if (hasClearBanner(bannerText)) {
@@ -632,21 +663,22 @@
         }
       }
     }
-    const corroborated = exitButton && w.clearBannerAt != null &&
-      Date.now() - w.clearBannerAt <= CLEAR_BANNER_MEMORY_MS;
+    const hasRecentBanner = Date.now()-w.clearBannerAt <= CLEAR_BANNER_MEMORY_MS;
+    const corroborated = hasRecentBanner && w.rearm == null && (exitButton || Date.now()-w.hudExitAt <= CLEAR_BANNER_MEMORY_MS);
+    const evidence = corroborated ? (exitButton ? 'clear-banner+exit' : 'clear-banner+hud-exit') : 'repeated-exit';
     // 나가기 버튼이 가려지면 실제 결과 패널의 두 문구를 함께 확인한다.
     if (!exit && w.inRaid && !hasRaidProgressButton(text) && w.rearm == null) {
       const result = await readRegion(f, gameRegion(f,{x:.817,y:.045,w:.177,h:.105}));
       if (endWatch !== w) return;
       exit = /던전종료/.test(result.replace(/\s/g,'')) && /최종보상/.test(result.replace(/\s/g,''));
     }
-    if (recOn() && ((!w.exitReads && exit && w.rearm == null) || !w.lastSampleAt || Date.now() - w.lastSampleAt >= 60000)) {
+    if (recOn() && (firstHudExit || (!w.exitReads && exit && w.rearm == null) || !w.lastSampleAt || Date.now() - w.lastSampleAt >= 60000)) {
       w.lastSampleAt = Date.now();
-      rec('end-button', { famKey: w.famKey, titleKey, text, exit, region, img: shot(f, region, 300) });
+      rec('end-button', { famKey: w.famKey, titleKey, text, exit, hudExit:hudOnlyExit, clearBanner:hasRecentBanner, region, img: shot(f, region, 300) });
     }
     if (endWatch.rearm != null) {
       endWatch.rearm = hasRaidProgressButton(text) ? endWatch.rearm + 1 : 0;
-      if (endWatch.rearm >= END_REARM_CLEAR) { delete endWatch.rearm; endWatch.clearBannerAt = undefined; log(`레이드 끝 감시 다시 켬: ${endWatch.charName} ${raidShort(endWatch.famKey)}`); }
+      if (endWatch.rearm >= END_REARM_CLEAR) { delete endWatch.rearm; endWatch.clearBannerAt = undefined; endWatch.hudExitAt = undefined; log(`레이드 끝 감시 다시 켬: ${endWatch.charName} ${raidShort(endWatch.famKey)}`); }
       return;
     }
     endWatch.exitReads = exit ? endWatch.exitReads + 1 : 0;
@@ -660,7 +692,7 @@
     rosterAttempted.add(w.famKey);
     if (rosterWatch && rosterWatch.famKey === w.famKey) finishRosterWatch('레이드 종료 확인');
     log(`레이드 끝(나가기): ${w.charName || '캐릭터 미확인'} ${raidShort(w.famKey)}`);
-    if (recOn()) rec('end', { charName: w.charName, famKey: w.famKey, evidence: corroborated ? 'clear-banner+exit' : 'repeated-exit', img: shot(f, FULL_REGION, 1200) });
+    if (recOn()) rec('end', { charName: w.charName, famKey: w.famKey, evidence, img: shot(f, FULL_REGION, 1200) });
     if (w.user !== selectedUser) return;
     const scheduled = w.scheduled || myProgressTarget(w.entry);
     if (scheduled) {
