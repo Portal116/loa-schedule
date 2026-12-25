@@ -1056,7 +1056,7 @@
             <h4 class="font-bold text-xs mb-1.5 text-yellow-400">Q. (1/2)과 레이드 완료 표시가 왜 다른가요?</h4>
             <ul class="text-xs text-gray-300 space-y-1 list-disc pl-4">
               <li>이름 옆 숫자는 이번 주에 골드를 받았다고 기록한 레이드 수입니다. 캐릭터당 주 2회까지 받습니다.</li>
-              <li>실제와 다르면 [주간 골드]에서 [수령]이나 [미수령]을 누르세요. 1관문에서 미리 기록해도 됩니다. 완료를 취소하면 자동 기록만 삭제되며 직접 입력한 값은 유지됩니다.</li>
+              <li>실제와 다르면 [주간 골드]에서 [수령]이나 [미수령]을 누르세요. 수령과 미수령은 개인 완료도 체크하며, 해제하면 개인 완료도 취소됩니다. 일정표로 관리하는 완료는 해당 레이드에서 변경하세요. 완료를 취소하면 자동 기록만 삭제되며 직접 입력한 값은 유지됩니다.</li>
               <li>완료 체크 시 추천·선택 레이드는 수령, 추천 제외는 미수령으로 자동 기록합니다. 전투력 등 정보가 부족하면 확인이 필요합니다.</li>
               <li>수요일 오전 6시에 주간 수령 횟수만 초기화됩니다. 골드 캐릭터 지정은 유지됩니다.</li>
             </ul>
@@ -1181,7 +1181,7 @@
               <li>캐릭터별 주간 골드 획득 레이드를 2개로 변경</li>
               <li>원정대별 골드 획득 캐릭터 지정 기능 추가</li>
               <li>골드 획득 캐릭터 6명 지정 시 나머지 캐릭터는 전액 귀속 골드로 계산</li>
-              <li>레이드 완료와 골드 수령 기록을 개별 관리하도록 변경</li>
+              <li>캐릭터 현황에서 수령·미수령과 개인 레이드 완료를 함께 기록</li>
               <li>변경된 보상 기준에 맞춰 골드 추천 기능 개선</li>
             </ul>
             <h4 class="mt-3 text-xs font-semibold text-yellow-400">캐릭터 현황</h4>
@@ -2725,10 +2725,19 @@
       if (enabled && !gold && payoutState(name,field)!=='paid' && weeklyGold(name).used>=2)
         return customAlert('수령 기록이 이미 2개예요. 기존 기록을 먼저 수정해 주세요.');
       const label=gold?(enabled?'골드 지정':'지정 해제'):RAID_SHORT_NAME[field]+' · '+(enabled?'수령':skipped?'미수령':'기록 해제');
-      if(!await customConfirm(name+' · '+label+'\n'+(gold?'대시보드의 지정 목록을 변경합니다.':'클리어 상태는 유지됩니다.'),'주간 골드 기록')) return;
-      const res=await saveAction('setRaidCharacter',{charName:name,field,enabled,skipped,week},{keepInputOnFail:true});
+      const status = getCharRaidStatus(name,field);
+      const scheduleManaged = status === 'V' || (!status && isRaidCheckLocked(name,field));
+      const detail = gold ? '대시보드의 지정 목록을 변경합니다.' : scheduleManaged ? '이 레이드의 완료 상태는 일정표에서 관리합니다.' :
+        choice === 'clear' ? '개인 레이드 완료도 취소합니다.' : '개인 레이드도 완료 처리합니다.';
+      if(!await customConfirm(name+' · '+label+'\n'+detail,'주간 골드 기록')) return;
+      const res=await saveAction('setRaidCharacter',{charName:name,field,enabled,skipped,week,syncClear:!gold},{keepInputOnFail:true});
       if(res.status!=='success') return;
       const row=raidChars.get(name)||[name];
+      if (!gold && res.category !== undefined) {
+        const key = name+'|'+field;
+        if (res.category) wildClearsData.set(key,res.category);
+        else wildClearsData.delete(key);
+      }
       row[col]=gold?(enabled?'Y':'N'):(enabled?week:skipped?'N'+week:'');
       raidChars.set(name,row);
       if(gold) enabled ? goldEligibleCharNames.add(name) : goldEligibleCharNames.delete(name);
@@ -5110,7 +5119,7 @@
             return `<div class="mt-2 border-t border-gray-700 pt-2">
               <div class="flex items-center justify-between gap-1"><strong>${RAID_SHORT_NAME[key]}</strong>
               <span class="text-gray-400">${auto?'자동 · ':''}${({paid:'수령',skip:'미수령',unknown:'완료 · 미확인',open:'미기록'})[st]}</span>
-              ${edit?`<div class="flex gap-2">${[['paid','수령'],['skip','미수령'],['clear','해제']].map(([v,t])=>`<button class="hover:text-white disabled:text-gray-600 text-cyan-300" ${(v===st&&!auto)||v==='clear'&&!['paid','skip'].includes(st)?'disabled':''} onclick="changeRaidChar('${id}','${key}','${v}')">${t}</button>`).join('')}</div>`:''}</div>
+              ${edit?`<div class="flex gap-2">${[['paid','수령'],['skip','미수령'],['clear','해제']].map(([v,t])=>`<button class="hover:text-white disabled:text-gray-600 text-cyan-300" ${(v===st&&!auto&&getCharRaidStatus(c.name,key))||v==='clear'&&!['paid','skip'].includes(st)&&getCharRaidStatus(c.name,key)!=='W'?'disabled':''} onclick="changeRaidChar('${id}','${key}','${v}')">${t}</button>`).join('')}</div>`:''}</div>
               <div class="text-gray-400 mt-1">${r?.scheduled?'편성':'예상'} · ${escapeHtml(hint)}</div></div>`;
           }).join('')}
         </details></div>`;
