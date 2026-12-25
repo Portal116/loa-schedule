@@ -409,6 +409,7 @@
       endWatch.inRaid = true;
       endWatch.goldEditable = !!gold;
     }
+    if (endWatch && titleKey === endWatch.famKey && gold && !endWatch.charName) await scanOwnPartyName(f,endWatch);
     if (endWatch) await checkEnd(f, titleKey);
     if (titleKey && !gold && !rosterWatch) startRosterWatch(titleKey);
     if (rosterWatch && (!titleKey || titleKey === rosterWatch.famKey)) await readInRaidParty(f);
@@ -417,6 +418,24 @@
 
   // 레이드 이름 아래 버튼만(중단하기/재시작/던전 진행/나가기). 큰 화면에서 막 클리어한 직후의 회색 "나가기"는
   // 왼쪽 위 전체를 읽을 때 뭉개지고 이 부분만 읽으면 잡힌다(1919x1079 스샷 실측).
+  const CLEAR_BANNER_REGION = { x:.34, y:.40, w:.32, h:.13 };
+  const CLEAR_BANNER_MEMORY_MS = 12000;
+  function hasClearBanner(text) {
+    return /던전클리어/.test(text.replace(/[^가-힣]/g,''));
+  }
+  function looksLikeClearBanner(f, r) {
+    const w = Math.round(r.w * f.width), h = Math.round(r.h * f.height);
+    if (w < 1 || h < 1) return false;
+    const pixels = f.getContext('2d').getImageData(Math.round(r.x*f.width),Math.round(r.y*f.height),w,h).data;
+    let blue = 0, total = 0;
+    for (let y=0; y<h; y+=6) for (let x=0; x<w; x+=6) {
+      const i = (y*w+x)*4;
+      if (pixels[i+2] > 125 && pixels[i+2]-pixels[i] > 50 && pixels[i+2]-pixels[i+1] > 18) blue++;
+      total++;
+    }
+    return blue / total >= .10;
+  }
+
   const RAID_BUTTON_REGION = { x: 0.035, y: 0.157, w: 0.09, h: 0.03 };
   function hasExitText(text) { return /(나|낙|내)가기/.test((text || '').replace(/\s/g, '')); }
   function hasRaidProgressButton(text) { return /^(중단하기|재시작|던전진행)$/.test(text.replace(/[^가-힣]/g, '')); }
@@ -450,6 +469,23 @@
     };
   }
 
+  // 동료 레이드에서도 관리자의 이름 표시가 켜져 있으면 왼쪽 파티 목록에 본인이 보인다.
+  async function scanOwnPartyName(f, watch) {
+    if (!isAdminModeActive() || watch.user !== selectedUser || watch.entry.capacity > 0) return;
+    if (Date.now() < (watch.nextOwnPartyRead || 0)) return;
+    const own = ownCharacterNames();
+    if (!own.length) return;
+    watch.nextOwnPartyRead = Date.now() + 2500;
+    const region = gameRegion(f,{x:28/1760,y:331/990,w:164/1760,h:94/990});
+    const ocr = await readPartyNames(f,region,false);
+    if (endWatch !== watch || watch.charName || watch.user !== selectedUser) return;
+    const names = [...new Set(readPartyRowNames(ocr,Math.round(region.h*f.height),new Set(own)).flatMap(row=>row.names))];
+    const candidate = names.length === 1 ? names[0] : null;
+    watch.ownPartyReads = candidate && candidate === watch.ownPartyCandidate ? (watch.ownPartyReads || 0)+1 : 1;
+    watch.ownPartyCandidate = candidate;
+    if (candidate && watch.ownPartyReads >= 2) confirmCharacter(watch,candidate,'레이드 내 파티 목록');
+  }
+
   // 완료 확인창을 취소하면 진행 버튼이 연달아 3번 보인 뒤부터 다시 잡는다.
   // 컷신이나 OCR 누락으로 잠깐 안 보였다 돌아오는 같은 "나가기"는 무시한다.
   const END_REARM_CLEAR = 3;
@@ -470,12 +506,28 @@
     }
     // 전체 HUD OCR은 보상/퀘스트 문구를 섞어 읽을 수 있으므로 종료 판정에서 제외한다.
     // 이미 입장·레이드 시작을 확인한 뒤에는 제목 OCR이 잠깐 흔들려도 전용 버튼 영역은 계속 읽는다.
-    // 전용 버튼 영역에서 같은 텍스트를 두 번 연속 읽어야 완료로 확정한다.
+    // 나가기 두 번 또는 최근 던전 클리어 배너와 나가기 한 번을 요구한다.
     const region = gameRegion(f, RAID_BUTTON_REGION);
     const text = await readRegion(f, region);
     if (endWatch !== w) return;
     w.progressButton = hasRaidProgressButton(text);
-    let exit = hasExitText(text);
+    const exitButton = hasExitText(text);
+    let exit = exitButton;
+    const bannerRegion = gameRegion(f,CLEAR_BANNER_REGION);
+    if (w.progressButton && w.exitReads) w.clearBannerAt = undefined;
+    if (w.inRaid && w.rearm == null && (exitButton || looksLikeClearBanner(f,bannerRegion))) {
+      const bannerText = await readRegion(f,bannerRegion);
+      if (endWatch !== w) return;
+      if (hasClearBanner(bannerText)) {
+        w.clearBannerAt = Date.now();
+        if (recOn() && !w.clearBannerLogged) {
+          w.clearBannerLogged = true;
+          rec('clear-banner',{famKey:w.famKey,text:bannerText,img:shot(f,bannerRegion,600)});
+        }
+      }
+    }
+    const corroborated = exitButton && w.clearBannerAt != null &&
+      Date.now() - w.clearBannerAt <= CLEAR_BANNER_MEMORY_MS;
     // 나가기 버튼이 가려지면 실제 결과 패널의 두 문구를 함께 확인한다.
     if (!exit && w.inRaid && !hasRaidProgressButton(text) && w.rearm == null) {
       const result = await readRegion(f, gameRegion(f,{x:.817,y:.045,w:.177,h:.105}));
@@ -488,11 +540,11 @@
     }
     if (endWatch.rearm != null) {
       endWatch.rearm = hasRaidProgressButton(text) ? endWatch.rearm + 1 : 0;
-      if (endWatch.rearm >= END_REARM_CLEAR) { delete endWatch.rearm; log(`레이드 끝 감시 다시 켬: ${endWatch.charName} ${raidShort(endWatch.famKey)}`); }
+      if (endWatch.rearm >= END_REARM_CLEAR) { delete endWatch.rearm; endWatch.clearBannerAt = undefined; log(`레이드 끝 감시 다시 켬: ${endWatch.charName} ${raidShort(endWatch.famKey)}`); }
       return;
     }
     endWatch.exitReads = exit ? endWatch.exitReads + 1 : 0;
-    if (endWatch.exitReads < END_CONFIRM_READS) return;
+    if (endWatch.exitReads < END_CONFIRM_READS && !corroborated) return;
     document.getElementById('shareTempConfirm')?.remove();
     endWatch = null;
     detectedSelf = null;
@@ -502,7 +554,7 @@
     rosterAttempted.add(w.famKey);
     if (rosterWatch && rosterWatch.famKey === w.famKey) finishRosterWatch('레이드 종료 확인');
     log(`레이드 끝(나가기): ${w.charName || '캐릭터 미확인'} ${raidShort(w.famKey)}`);
-    if (recOn()) rec('end', { charName: w.charName, famKey: w.famKey, img: shot(f, FULL_REGION, 1200) });
+    if (recOn()) rec('end', { charName: w.charName, famKey: w.famKey, evidence: corroborated ? 'clear-banner+exit' : 'repeated-exit', img: shot(f, FULL_REGION, 1200) });
     if (w.user !== selectedUser) return;
     const scheduled = w.scheduled || myProgressTarget(w.entry);
     if (scheduled) {
