@@ -2550,12 +2550,6 @@
       }
     }
 
-    // 구버전 Web App은 알 수 없는 POST를 변경 로그로 취급한다. 신버전 배포 확인 후 활성화.
-    const raidCharServerEnabled = false;
-    const raidDraftKey = 'loa.v31.dev.raidDraft';
-    function raidDraft() {
-      try { return JSON.parse(localStorage.getItem(raidDraftKey)||'[]'); } catch { return []; }
-    }
     let raidChars = new Map(), raidCharsReady = false;
     const gateColumns = {belga:4, serka:5, cathedral:6};
     function raidWeek(now = Date.now()) {
@@ -2567,13 +2561,6 @@
       if (rows?.[0]?.[3] !== '골드지정' || rows[0][6] !== '성당1관') return;
       raidCharsReady = true;
       raidChars = new Map(rows.slice(1).map(r => [r[0],r]));
-      if (IS_DEV && !raidCharServerEnabled) {
-        for (const [name,changes] of raidDraft()) {
-          const row = raidChars.get(name) || [name];
-          for (const [col,value] of Object.entries(changes)) if (+col>=3 && +col<=6) row[col] = value;
-          raidChars.set(name,row);
-        }
-      }
       goldEligibleCharNames = new Set([...raidChars.values()].filter(r=>r[3]==='Y').map(r=>r[0]));
     }
     function combatPower(name) {
@@ -2597,17 +2584,10 @@
       if (enabled && gold && characterPoolData.filter(x=>x.user===c.user && goldEligibleCharNames.has(x.name)).length>=6)
         return customAlert('먼저 같은 원정대의 다른 골드 지정을 해제해 주세요.');
       const label = gold ? '골드 지정' : RAID_SHORT_NAME[field]+' 1관문 골드 차감';
-      if (!await customConfirm(name+' · '+label+(enabled?'을 적용할까요?':'을 해제할까요?'),raidCharServerEnabled?'대시보드 기록 변경':'개발 테스트 · 이 브라우저에만 저장')) return;
+      if (!await customConfirm(name+' · '+label+(enabled?'을 적용할까요?':'을 해제할까요?'),'대시보드 기록 변경')) return;
       row[col]=enabled ? (gold?'Y':week) : (gold?'N':'');
-      if (raidCharServerEnabled) {
-        const res=await saveAction('setRaidCharacter',{charName:name,field,enabled,week},{keepInputOnFail:true});
-        if(res.status!=='success') return;
-      } else if (IS_DEV) {
-        const draft=new Map(raidDraft());
-        draft.set(name,{...draft.get(name),[col]:row[col]});
-        try { localStorage.setItem(raidDraftKey,JSON.stringify([...draft])); }
-        catch { return customAlert('브라우저에 저장할 수 없어요.'); }
-      } else return;
+      const res=await saveAction('setRaidCharacter',{charName:name,field,enabled,week},{keepInputOnFail:true});
+      if(res.status!=='success') return;
       raidChars.set(name,row);
       if(gold) enabled ? goldEligibleCharNames.add(name) : goldEligibleCharNames.delete(name);
       renderPoolView(); drawIcons();
