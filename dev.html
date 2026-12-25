@@ -6757,9 +6757,37 @@
       if (currentMainView === 'pool') renderPoolView();
     }
 
+    // 이력 원문은 유지하고 이전 메이저 버전만 최신순으로 묶는다.
+    function groupPastReleases() {
+      const list = document.getElementById('infoContentChangelog');
+      const current = Number(APP_VERSION.split('.')[0]);
+      const groups = new Map();
+      for (const entry of Array.from(list.children)) {
+        const version = entry.querySelector('span')?.textContent.trim().match(/^v(\d+)\./);
+        if (!version || Number(version[1]) >= current) continue;
+        const major = version[1];
+        if (!groups.has(major)) groups.set(major, []);
+        groups.get(major).push(entry);
+      }
+      for (const [major, entries] of groups) {
+        const group = document.createElement('details');
+        group.className = 'rounded-lg border border-gray-700 bg-[#0d1117]';
+        const title = document.createElement('summary');
+        title.className = 'cursor-pointer px-3 py-3 text-xs font-semibold text-gray-300 hover:text-white';
+        title.textContent = 'v' + major + ' 업데이트 이력 (' + entries.length + '개)';
+        const content = document.createElement('div');
+        content.className = 'space-y-3 border-t border-gray-800 p-3';
+        content.append(...entries);
+        group.append(title, content);
+        list.append(group);
+      }
+    }
+    groupPastReleases();
+
     function openInfoModal(defaultTab = 'guide') {
       document.body.style.overflow = 'hidden';
       document.getElementById('infoModal').classList.remove('hidden');
+      document.querySelectorAll('#infoContentChangelog > details[open]').forEach(group => group.open = false);
       switchInfoTab(defaultTab);
       drawIcons();
     }
@@ -6918,6 +6946,7 @@
       const off = 'whitespace-nowrap shrink-0 px-4 py-2 text-sm font-semibold text-gray-400 hover:text-white transition';
       const tabs = { guide: 'Guide', changelog: 'Changelog', suggest: 'Suggest' };
       const active = tabs[tab] ? tab : 'guide';
+      document.querySelector('#infoModal .modal-scroll').scrollTop = 0;
 
       Object.keys(tabs).forEach(key => {
         const btn = document.getElementById('infoTabBtn' + tabs[key]);
