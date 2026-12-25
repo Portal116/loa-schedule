@@ -646,7 +646,7 @@
   }
 
   // ─── 골드 판단 ───────────────────────────────────────────
-  // 이번 레이드보다 골드(총골드)가 많은 레이드(H) 중 "이번 주에 앞으로 갈" 것의 수가 남은 횟수보다 적으면 받기.
+  // 이번 레이드보다 보상 우선순위가 높은 레이드(H) 중 "이번 주에 앞으로 갈" 것의 수가 남은 횟수보다 적으면 받기.
   // H 상태: 이번 주 완료(일정완료/개별 체크) → 끝, 일정표에 편성·미완료 → 앞으로 감, 그 외 → 모름.
   // 모름이 있으면 갔다/안 갔다 양쪽으로 계산해 결과가 같을 때만 단정한다.
   function judgeGold(charName, famKey, diffKey, left) {
@@ -663,21 +663,18 @@
     const cur=variants.find(r=>r.mode===plan?.mode) || variants[0];
     if (!plan && variants.some(r=>r.trade!==cur.trade))
       return {verdict:'unsure',why:'동료·파티 보상이 달라요. 모드를 확인해 주세요.',reason:'모드 미확인'};
-    const curPayout = cur ? cur.payout : 0;
-    // 다른 레이드: 일정표에 편성(미완료)돼 있으면 그 블록의 실제 난이도, 아니면 갈 수 있는 난이도 후보
-    // (최고 난이도 + 난이도 3개짜리 레이드는 최상위를 갈 수 있을 때 2번째 난이도까지)로 본다.
-    // 후보 중 가장 비싼 게 이번 레이드보다 비싸면 "더 비싼 레이드"이고, 2번째 난이도가 이번보다 싸면 alt로 같이 알려 준다.
+    // 편성된 모드·난이도를 우선하고, 총액이 같으면 실제 유통골드를 비교한다.
     const higher = [];
     RAID_DEFINITIONS.forEach(def => {
       if (def.key === famKey) return;
       const s = scheduledPendingRow(charName, def.key);
       if (s && s.power > combatPower(charName)) return;
       const opts = s ? [s] : candidateDiffs(def.key, combatPower(c.name),charName);
-      if (!opts.length || opts[0].payout <= curPayout) return;
-      const alt = opts[1] && opts[1].payout <= curPayout ? opts[1] : null;
+      if (!opts.length || compareReward(opts[0], cur) <= 0) return;
+      const alt = opts[1] && compareReward(opts[1], cur) <= 0 ? opts[1] : null;
       higher.push({ ...opts[0], scheduled: !!s, alt });
     });
-    // 선택 구간 짝(예: 1750+ 성당 3단 귀속 ↔ 종막 하드 유통)은 귀속을 어떻게 보느냐에 따라 갈리므로 확정하지 않는다.
+    // 선택 구간은 귀속을 어떻게 보느냐에 따라 갈리므로 확정하지 않는다.
     const tiers = computeGoldTiers(charName);
     const isMaybePair = key => tiers[famKey] === 'MAYBE' && tiers[key] === 'MAYBE';
     if (left == null) return { verdict: 'unsure', reason: '남은 골드 횟수를 못 읽음', why: '남은 골드 횟수를 읽지 못했습니다' };
@@ -695,14 +692,14 @@
       desc.push(`${raidLabelOf(h)}(${st === 'done' ? '완료' : st === 'pending' ? '남음' : '모름'})`);
     });
     // reason = 기록용 한 줄, why = 상태 바용 짧은 설명, body = 알림창 본문(창은 자동으로 닫히니 길어도 됨)
-    const reason = `남은 ${left}회, 이번 ${cur ? raidLabelOf(cur) : '?'}, 더 비싼 레이드: ${desc.join(' ') || '없음'}`;
+    const reason = `남은 ${left}회, 이번 ${cur ? raidLabelOf(cur) : '?'}, 우선순위가 높은 레이드: ${desc.join(' ') || '없음'}`;
     const curLine = `이번 레이드: ${cur ? raidLineOf(cur) : '?'}\n남은 골드: ${left}회`
-      + (done.length ? `\n이번 주 완료한 더 비싼 레이드: ${done.map(h => RAID_SHORT_NAME[h.key] || h.key).join(', ')}` : '');
+      + (done.length ? `\n이번 주 완료한 우선순위가 높은 레이드: ${done.map(h => RAID_SHORT_NAME[h.key] || h.key).join(', ')}` : '');
     if (left > pending.length + unknown.length) return { verdict: 'take', reason, why: `남은 골드 ${left}회로 충분합니다` };
     if (left <= pending.length) {
       return { verdict: 'skip', reason,
-        why: `남은 골드 ${left}회 · 더 비싼 레이드 예정: ${pending.map(raidLabelOf).join(', ')}`,
-        body: `${curLine}\n\n일정표에 남은 더 비싼 레이드:\n${pending.map(h => '· ' + raidLineOf(h)).join('\n')}\n\n→ 입장 창의 [골드 보상 획득] 체크를 끄고 들어가세요.` };
+        why: `남은 골드 ${left}회 · 우선순위가 높은 레이드 예정: ${pending.map(raidLabelOf).join(', ')}`,
+        body: `${curLine}\n\n일정표에 남은 우선순위가 높은 레이드:\n${pending.map(h => '· ' + raidLineOf(h)).join('\n')}\n\n→ 입장 창의 [골드 보상 획득] 체크를 끄고 들어가세요.` };
     }
     // 애매할 때는 판단 기준을 그대로 알려 준다: 모르는 레이드 중 앞으로 골드 받을 곳이 (남은 횟수 - 예정 수) 이상이면 끄기.
     const need = left - pending.length;
@@ -710,16 +707,19 @@
       : need >= unknown.length ? '위 레이드 모두에서 골드 받을 예정이면'
       : `위 레이드 중 ${need}곳 이상에서 골드 받을 예정이면`;
     const notes = h => [
-      h.alt ? `${diffName(h.alt)} 난이도(${man(h.alt.payout)})면 이번 레이드가 더 비쌈` : '',
+      h.alt ? `${diffName(h.alt)} 난이도(${man(h.alt.payout)})면 이번 레이드가 같거나 유리함` : '',
       h.maybePair ? '선택 구간 - 귀속을 낮게 보면 이번 레이드가 나음' : ''
     ].filter(Boolean).join(', ');
     const unknownLines = unknown.map(h => { const n = notes(h); return `· ${raidLineOf(h)}${n ? '\n   └ ' + n : ''}`; }).join('\n');
     return { verdict: 'unsure', reason,
       why: `남은 골드 ${left}회 · ${unknown.map(raidLabelOf).join(', ')} 확인 필요`,
-      body: `${curLine}${pending.length ? `\n일정표에 남은 더 비싼 레이드: ${pending.map(raidLabelOf).join(', ')}` : ''}\n\n이번 주 기록이 없는 더 비싼 레이드:\n${unknownLines}\n\n→ ${cond} 끄기, 아니면 받기` };
+      body: `${curLine}${pending.length ? `\n일정표에 남은 우선순위가 높은 레이드: ${pending.map(raidLabelOf).join(', ')}` : ''}\n\n이번 주 기록이 없는 우선순위가 높은 레이드:\n${unknownLines}\n\n→ ${cond} 끄기, 아니면 받기` };
   }
 
   // ─── 레이드 금액 도우미 (Raid_Info) ─────────────────────────
+  function compareReward(a,b) {
+    return a.payout - b.payout || a.trade - b.trade;
+  }
   function rowEntry(r,charName) {
     const c=characterPoolData.find(x=>x.name===charName);
     const payout=parseGoldNum(r.goldTotal);
@@ -730,7 +730,7 @@
     return raidInfoData.filter(r=>getRaidFamilyKey(r.name)===key).map(r=>rowEntry(r,charName));
   }
   function candidateDiffs(key,power,charName) {
-    const rows=familyRows(key,charName).filter(r=>power>=r.power).sort((a,b)=>b.payout-a.payout||b.trade-a.trade);
+    const rows=familyRows(key,charName).filter(r=>power>=r.power).sort((a,b)=>compareReward(b,a));
     return rows.filter((r,i)=>rows.findIndex(x=>x.diff===r.diff)===i).slice(0,2);
   }
   function man(v) { return `${(v / 10000).toFixed(1).replace(/\.0$/, '')}만`; }
@@ -738,7 +738,7 @@
   function raidLabelOf(e) { return `${RAID_SHORT_NAME[e.key] || e.key} ${e.mode} ${diffName(e)}`; }
   function raidLineOf(e) {
     const kind = e.bound > 0 ? (e.trade > 0 ? '유통+귀속' : '귀속') : '유통';
-    return `${raidLabelOf(e)} ${man(e.payout)} (${kind})`;
+    return `${raidLabelOf(e)} ${man(e.payout)} (${e.bound && e.trade ? '유통 '+e.trade.toLocaleString('ko-KR')+'골드 포함' : kind})`;
   }
 
   function isDoneThisWeek(charName, key) {
@@ -755,7 +755,7 @@
       if (s && s.status === '완료') return;
       const match = getBlockRaidRow(i.raidTitle);
       const row = match ? rowEntry(match,charName) : null;
-      if (row && (!best || row.payout > best.payout)) best = row;
+      if (row && (!best || compareReward(row,best) > 0)) best = row;
     });
     return best;
   }

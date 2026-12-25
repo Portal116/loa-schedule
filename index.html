@@ -1027,7 +1027,7 @@
           <div class="bg-[#0d1117] p-3.5 rounded-xl border border-gray-800">
             <h4 class="font-bold text-xs mb-1.5 text-yellow-400">Q. 선택 구간은 왜 생기나요?</h4>
             <p class="text-xs text-gray-300 leading-relaxed">
-              유통골드와 귀속골드의 가치가 달라서, 총골드만으로 순위가 안 정해지는 구간이 있습니다. 성당 파티 마스터는 5만 전액 귀속이고 세르카 파티 마스터는 유통 2.5만과 귀속 2.5만입니다.
+              총골드가 같으면 유통골드가 많은 쪽을 먼저 추천합니다. 예를 들어 파티 마스터 보상이 모두 5만 골드라면 유통골드가 2.5만인 세르카가 전액 귀속인 성당보다 우선입니다. 남은 횟수가 부족할 때 보상이 같거나 귀속골드의 가치에 따라 순위가 바뀌면 선택 구간으로 표시합니다.
             </p>
           </div>
           <div class="bg-[#0d1117] p-3.5 rounded-xl border border-gray-800">
@@ -1118,7 +1118,7 @@
           <div class="bg-[#0d1117] p-3.5 rounded-xl border border-gray-800">
             <h4 class="font-bold text-xs mb-1.5 text-yellow-400">Q. 화면 공유가 노란 창(골드 받을지 확인)을 띄워요!</h4>
             <p class="text-xs text-gray-300 leading-relaxed">
-              더 비싼 레이드 중 일정표에도 이번 주 기록에도 없는 게 있으면, 거기서 골드를 받을지 몰라서 직접 판단하도록 알려 줍니다. 이미 다녀온 레이드는 [캐릭터 현황]에서 완료를 체크하고 [주간 골드]에서 수령 여부도 기록해 주세요.<br>
+              우선순위가 높은 레이드 중 일정표에도 이번 주 기록에도 없는 게 있으면, 거기서 골드를 받을지 몰라서 직접 판단하도록 알려 줍니다. 이미 다녀온 레이드는 [캐릭터 현황]에서 완료를 체크하고 [주간 골드]에서 수령 여부도 기록해 주세요.<br>
               화면 공유를 켠 채로 일정표에 없는 레이드에 들어가면 자동으로 체크됩니다. 게임 메뉴(ESC) 오른쪽 목록에 레이드를 넣어 두셨다면, 메뉴를 연 채 상태 바의 [ESC 읽기]를 누르면 그 목록대로 맞춰 줍니다.
             </p>
           </div>
@@ -5257,13 +5257,15 @@
     // 'in'     : 나보다 점수가 높은 것 + 나와 동점인 것을 다 합쳐도 골드칸에 들어감 (확실히 획득)
     // 'out'    : 나보다 점수가 높은 것만 이미 골드칸을 다 채움 (확실히 미획득)
     // 'border' : 동점 그룹이 남은 칸을 넘침 (그 중 일부만 받을 수 있음)
-    // 점수가 완전히 같은 레이드는 항상 같은 판정을 받는다.
+    // 총액이 같을 때만 유통골드로 순위를 정한다. 전액 귀속이면 둘 다 0이라 동점이다.
     function goldStatusAt(candidates, w, slots) {
       const statusMap = {};
       candidates.forEach(r => {
-        const my = goldScore(r, w);
-        const higher = candidates.filter(o => goldScore(o, w) > my).length;
-        const atLeast = candidates.filter(o => goldScore(o, w) >= my).length;
+        const ranks = candidates.map(o => o.payout === r.payout
+          ? o.trade - r.trade
+          : goldScore(o, w) - goldScore(r, w));
+        const higher = ranks.filter(delta => delta > 0).length;
+        const atLeast = ranks.filter(delta => delta >= 0).length;
 
         if (higher >= slots) statusMap[r.key] = 'out';
         else if (atLeast <= slots) statusMap[r.key] = 'in';
