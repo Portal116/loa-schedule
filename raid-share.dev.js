@@ -50,6 +50,7 @@
   const rememberedCharacters = new Map();
   let lastEscMenuCheck = -Infinity;
   let escOcrCandidate = null, lastEscSample = '';
+  let escMenuVisible = false;
   const ESC_TITLE_REGION = {x:.444,y:.073,w:.112,h:.057};
   const ESC_NAME_REGION = {x:.107,y:.779,w:.091,h:.031};
   let partyReadRequested = false;
@@ -102,6 +103,7 @@
     lastEscMenuCheck = -Infinity;
     escOcrCandidate = null;
     lastEscSample = '';
+    escMenuVisible = false;
     detectedSelf = null;
     lastLobbyRecord = '';
     partyShots.length = 0;
@@ -146,6 +148,9 @@
   // 한 프레임 처리(시험 때는 스샷 캔버스를 바로 넣을 수 있게 분리).
   async function processFrame(f) {
     if (escRequest && Date.now() > escRequest.until) escTimeout();
+    if (await scanCharacterEsc(f)) return;
+    // 아직 입장창을 보고 있으면 HUD의 배경 글자를 레이드로 해석하지 않는다.
+    if (!dialogOpen && await checkHud(f)) return;
     const dialogRegion = gameRegion(f, DIALOG_REGION);
     const dialogText = await readRegion(f, dialogRegion);
     const dialog = parseDialog(dialogText);
@@ -190,14 +195,9 @@
       const prior = endWatch;
       beginRaid(prior.entry, prior.inRaid, !!dialog);
     }
-    // 입장 창을 놓쳐도 레이드 HUD에서 감시를 복구한다. HUD 확인은 입장 전후에도 가볍게 수행한다.
     if (!dialog) {
-      if (escRequest) { await scanEsc(f); return; }
-      if (await scanCharacterEsc(f)) return;
-      const inRaid = await checkHud(f);
-      const w = endWatch;
-      if (inRaid || w?.inRaid || w?.escUntil > Date.now()) return;
-      if (!w || Date.now() - dialogClosedAt > ENTRY_FLICKER_MS) await scanLobbySelf(f);
+      if (endWatch?.inRaid || endWatch?.escUntil > Date.now()) return;
+      if (!endWatch || Date.now() - dialogClosedAt > ENTRY_FLICKER_MS) await scanLobbySelf(f);
     }
   }
 
@@ -403,8 +403,14 @@
     const gold = goldFromHud(f, hud);
     if (goldWatch) checkGoldSetting(gold);
     const titleKey = lines.map(l => gameRaidKey(l.text)).find(Boolean) || null;
-    // 제목으로 감시를 복구하되 본인을 확인할 때까지 개인 골드·완료 판단은 보류한다.
-    if (titleKey && !endWatch && !goldWatch && await canRecoverEndWatch(f, titleKey)) {
+    const watch = endWatch;
+    let buttonText;
+    if (titleKey && !gold) {
+      buttonText = await readRegion(f,gameRegion(f,RAID_BUTTON_REGION));
+    }
+    const activeHud = !!titleKey && (!!gold || hasRaidProgressButton(buttonText || '') ||
+      (watch?.inRaid && titleKey === watch.famKey && hasExitText(buttonText)));
+    if (activeHud && !watch && !goldWatch && await canRecoverEndWatch(f,titleKey,buttonText)) {
       const diffKey = lines.map(l => gameDiffKey(l.text)).find(Boolean) || null;
       beginRaid({ famKey: titleKey, raidName: raidShort(titleKey), diffKey, diffText: '', left: null }, true);
       log(`입장 창을 놓쳐 레이드 HUD에서 종료 감시 시작: ${endWatch.charName || '캐릭터 미확인'} ${raidShort(titleKey)}`);
@@ -418,16 +424,16 @@
           text:lines.map(l=>l.text).join(' '), img:shot(f,gameRegion(f, RAID_HUD_REGION),600)});
       }
     }
-    if (endWatch && titleKey === endWatch.famKey) {
+    if (activeHud && endWatch && titleKey === endWatch.famKey) {
       detectedSelf = null;
       endWatch.inRaid = true;
       endWatch.goldEditable = !!gold;
     }
-    if (endWatch && titleKey === endWatch.famKey && gold && !endWatch.charName) await scanOwnPartyName(f,endWatch);
-    if (endWatch) await checkEnd(f, titleKey);
-    if (titleKey && !gold && !rosterWatch) startRosterWatch(titleKey);
-    if (rosterWatch && (!titleKey || titleKey === rosterWatch.famKey)) await readInRaidParty(f);
-    return !!gold || !!titleKey;
+    if (activeHud && endWatch && titleKey === endWatch.famKey && gold && !endWatch.charName) await scanOwnPartyName(f,endWatch);
+    if (endWatch && (endWatch.inRaid || activeHud)) await checkEnd(f, activeHud ? titleKey : null, buttonText);
+    if (activeHud && !gold && endWatch?.inRaid && !rosterWatch) startRosterWatch(titleKey);
+    if (rosterWatch && activeHud && titleKey === rosterWatch.famKey) await readInRaidParty(f);
+    return activeHud;
   }
 
   // 레이드 이름 아래 버튼만(중단하기/재시작/던전 진행/나가기). 큰 화면에서 막 클리어한 직후의 회색 "나가기"는
@@ -454,11 +460,11 @@
   function hasExitText(text) { return /(나|낙|내)가기/.test((text || '').replace(/\s/g, '')); }
   function hasRaidProgressButton(text) { return /^(중단하기|재시작|던전진행)$/.test(text.replace(/[^가-힣]/g, '')); }
 
-  async function canRecoverEndWatch(f, titleKey) {
+  async function canRecoverEndWatch(f, titleKey, buttonText) {
     const completed = completedRaid;
     if (!completed || completed.famKey !== titleKey) return true;
     // 같은 레이드에 다시 들어가면서 입장 창을 놓친 경우, 진행 버튼이 돌아온 뒤에만 감시를 복구한다.
-    const text = await readRegion(f, gameRegion(f, RAID_BUTTON_REGION));
+    const text = buttonText ?? await readRegion(f, gameRegion(f, RAID_BUTTON_REGION));
     if (completedRaid !== completed) return false;
     completed.activeReads = hasRaidProgressButton(text) ? completed.activeReads + 1 : 0;
     if (completed.activeReads < END_CONFIRM_READS) return false;
@@ -503,7 +509,7 @@
   // 완료 확인창을 취소하면 진행 버튼이 연달아 3번 보인 뒤부터 다시 잡는다.
   // 컷신이나 OCR 누락으로 잠깐 안 보였다 돌아오는 같은 "나가기"는 무시한다.
   const END_REARM_CLEAR = 3;
-  async function checkEnd(f, titleKey) {
+  async function checkEnd(f, titleKey, buttonText) {
     const w = endWatch;
     if (Date.now() > w.until) {
       log(`레이드 끝 감시 그만: ${raidShort(w.famKey)} - 시간 지남`);
@@ -522,7 +528,7 @@
     // 이미 입장·레이드 시작을 확인한 뒤에는 제목 OCR이 잠깐 흔들려도 전용 버튼 영역은 계속 읽는다.
     // 나가기 두 번 또는 최근 던전 클리어 배너와 나가기 한 번을 요구한다.
     const region = gameRegion(f, RAID_BUTTON_REGION);
-    const text = await readRegion(f, region);
+    const text = buttonText ?? await readRegion(f, region);
     if (endWatch !== w) return;
     const exitButton = hasExitText(text);
     let exit = exitButton;
@@ -1775,12 +1781,13 @@
 
   async function scanCharacterEsc(f) {
     const user = selectedUser, currentStream = stream;
-    const requested = endWatch?.user === user && Date.now() < endWatch.escUntil;
-    if (!user || (!requested && Date.now()-lastEscMenuCheck < 3500)) return false;
+    const requested = escRequest || (endWatch?.user === user && Date.now() < endWatch.escUntil);
+    if (!user || (!requested && !escMenuVisible && Date.now()-lastEscMenuCheck < 3500)) return false;
     lastEscMenuCheck = Date.now();
     const region = gameRegion(f,ESC_TITLE_REGION);
     const menu = await readRegion(f,region);
-    if (!/게임[메매]뉴/.test(menu.replace(/[^가-힣]/g,''))) {
+    escMenuVisible = /게임[메매]뉴/.test(menu.replace(/[^가-힣]/g,''));
+    if (!escMenuVisible) {
       escOcrCandidate = null;
       // 빈 화면마다 기록하지 않고, 메뉴 일부가 읽힌 프레임만 보존한다.
       if (recOn() && /게임|메뉴/.test(menu) && lastEscSample !== menu) {
@@ -1790,20 +1797,17 @@
       return false;
     }
     const name = await escName(f,menu);
-    if (name && stream === currentStream && selectedUser === user) acceptEscCharacter(name);
+    if (name && stream === currentStream && selectedUser === user) {
+      acceptEscCharacter(name);
+      if (escRequest) await scanEsc(name,f);
+    }
     return true;
   }
 
-  // 화면 전체 읽기는 줄이 섞이거나 빠져서, 기준 글자 위치만 찾고 그 패널만 크게 다시 읽는다.
-  // 기준: "엔드 콘텐츠 골드 획득" 줄(골드 획득 지정 캐릭터만 있음) 또는 캐릭터 이름 바로 아래 "전체 현황 보기" 버튼.
-  async function scanEsc(f) {
-    const full = await readFull(f);
-    const fullLines = full.data.lines || [];
-    if (!fullLines.some(l=>/게임\s*메뉴/.test(l.text))) return;
-    const name = await escName(f);
+  // 명시적으로 ESC 읽기를 요청한 경우에만 완료 목록을 확인한다.
+  async function scanEsc(name, f) {
     const me = characterPoolData.find(c=>c.name===name && ownCharacterNames().includes(name));
     if (!me || !escRequest) return;
-    acceptEscCharacter(name);
     const panel = await readRegion(f,gameRegion(f,{x:.8,y:.235,w:.174,h:.45}),true);
     if (!escRequest || !ownCharacterNames().includes(name)) return;
     const done = [];
