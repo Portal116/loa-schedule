@@ -591,17 +591,25 @@
         <span>한 사람당 캐릭터 1명씩만 넣을 수 있습니다(본/부 계정 포함).<br>조원이 아닌 사람도, 일부만 골라도 괜찮습니다(기존 서브그룹은 조원 1명 이상 포함).</span>
       </div>
 
-      <div class="custom-select relative mb-3" id="addBlockRaidSection">
-        <label class="block text-xs font-semibold text-gray-400 mb-1.5">레이드 선택</label>
-        <select id="addBlockRaidSelect" onchange="onAddBlockRaidChange()" class="hidden">
-          <option value="" class="bg-[#161b22]">레이드를 선택해 주세요</option>
-        </select>
-        <button type="button" id="addBlockRaidSelectTrigger" onclick="toggleCustomSelect('addBlockRaidSelect', event)"
-          class="w-full flex items-center justify-between bg-[#0d1117] border border-gray-700 rounded-lg px-3 py-2 text-xs text-gray-200 focus:outline-none focus:border-yellow-500 transition disabled:opacity-40 disabled:cursor-not-allowed">
-          <span id="addBlockRaidSelectLabel">레이드를 선택해 주세요</span>
-          <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-gray-400 shrink-0"></i>
-        </button>
-        <div id="addBlockRaidSelectPanel" class="hidden absolute z-30 top-full left-0 mt-1 w-full max-h-60 overflow-y-auto rounded-lg border border-gray-700 bg-[#161b22] shadow-lg py-1"></div>
+      <div id="addBlockRaidSection" class="grid grid-cols-[minmax(0,1fr)_auto] gap-2 mb-3">
+        <div class="custom-select relative">
+          <label class="block text-xs font-semibold text-gray-400 mb-1.5">레이드 선택</label>
+          <select id="addBlockRaidSelect" onchange="refreshAddBlockDifficulties()" class="hidden">
+            <option value="" class="bg-[#161b22]">레이드를 선택해 주세요</option>
+          </select>
+          <button type="button" id="addBlockRaidSelectTrigger" onclick="toggleCustomSelect('addBlockRaidSelect', event)"
+            class="w-full flex items-center justify-between bg-[#0d1117] border border-gray-700 rounded-lg px-3 py-2 text-xs text-gray-200 focus:outline-none focus:border-yellow-500 transition disabled:opacity-40 disabled:cursor-not-allowed">
+            <span id="addBlockRaidSelectLabel">레이드를 선택해 주세요</span>
+            <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-gray-400 shrink-0"></i>
+          </button>
+          <div id="addBlockRaidSelectPanel" class="hidden absolute z-30 top-full left-0 mt-1 w-full max-h-60 overflow-y-auto rounded-lg border border-gray-700 bg-[#161b22] shadow-lg py-1"></div>
+        </div>
+        <div>
+          <label for="addBlockDifficulty" class="block text-xs font-semibold text-gray-400 mb-1.5">난이도</label>
+          <select id="addBlockDifficulty" disabled onchange="onAddBlockRaidChange()" class="bg-[#0d1117] border border-gray-700 rounded-lg px-2 py-2 text-xs text-gray-200 disabled:opacity-40">
+            <option value="">선택</option>
+          </select>
+        </div>
       </div>
 
       <div class="space-y-3 overflow-y-auto modal-scroll pr-1.5 flex-1">
@@ -6229,6 +6237,7 @@
       select.innerHTML = '<option value="" class="bg-[#161b22]">레이드를 선택해 주세요</option>' + buildAddBlockRaidOptions();
       select.value = '';
       syncCustomSelect('addBlockRaidSelect');
+      refreshAddBlockDifficulties();
 
       document.getElementById('addBlockCapacitySection').classList.add('hidden');
       const searchInput = document.getElementById('addBlockSearchInput');
@@ -6314,21 +6323,26 @@
     function onAddBlockSheetChange() {
       addBlockTargetSheet = document.getElementById('addBlockSheetSelect').value;
       applyAddBlockTargetSheetUI();
-      onAddBlockRaidChange();
+      if (addBlockTargetSheet === ADD_BLOCK_UNSELECTED_VALUE) refreshAddBlockDifficulties();
+      else onAddBlockRaidChange();
     }
 
-    // Raid_Info 를 이름+난이도 기준으로 중복 제거해서 드롭다운 옵션으로 만든다.
     function buildAddBlockRaidOptions() {
-      const seen = new Set();
-      const opts = [];
-      raidInfoData.forEach(r => {
-        if (r.mode !== '파티') return;
-        const key = `${r.name}|||${r.diff}`;
-        if (seen.has(key)) return;
-        seen.add(key);
-        opts.push(`<option value="${key}" class="bg-[#161b22]">${r.name} ${r.diff}</option>`);
-      });
-      return opts.join('');
+      const names = new Set(raidInfoData.filter(r => r.mode === '파티').map(r => r.name));
+      return Array.from(names, name =>
+        `<option value="${escapeHtml(name)}" class="bg-[#161b22]">${escapeHtml(name.replace(/ 파티$/, ''))}</option>`
+      ).join('');
+    }
+
+    function refreshAddBlockDifficulties() {
+      const name = document.getElementById('addBlockRaidSelect').value;
+      const select = document.getElementById('addBlockDifficulty');
+      const difficulties = new Set(raidInfoData.filter(r => r.name === name).map(r => r.diff));
+      select.replaceChildren(new Option('선택', ''));
+      for (const diff of difficulties) select.add(new Option(diff, diff));
+      select.disabled = !name;
+      if (difficulties.size === 1) select.selectedIndex = 1;
+      onAddBlockRaidChange();
     }
 
     // 조 인원(블록에 나오는 유저의 합집합, 계정 접미사 없는 베이스명) - processScheduleSheet가 모아둔 값.
@@ -6338,11 +6352,12 @@
     }
 
     function onAddBlockRaidChange() {
-      const select = document.getElementById('addBlockRaidSelect');
+      const name = document.getElementById('addBlockRaidSelect').value;
+      const diff = document.getElementById('addBlockDifficulty').value;
       const section = document.getElementById('addBlockCapacitySection');
       addBlockSelectedChars = new Set();
 
-      if (!select.value) {
+      if (!name || !diff) {
         addBlockCurrentRaid = null;
         addBlockCurrentCap = 0;
         section.classList.add('hidden');
@@ -6350,7 +6365,6 @@
         return;
       }
 
-      const [name, diff] = select.value.split('|||');
       addBlockCurrentRaid = { name, diff };
 
       const row = raidInfoData.find(r => r.name === name && r.diff === diff);
