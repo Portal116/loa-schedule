@@ -5216,16 +5216,17 @@
       const hint = document.getElementById('rewardHint');
       const seen = new Set();
       const rows = RaidRules.raids.filter(r => (!mode || r.mode === mode) && (power === null || r.power <= power))
-        .sort((a,b) => b.power - a.power)
+        .map(r => {
+          const {trade, bound, total} = RaidRules.reward(r, boundOnly);
+          return {...r, key:r.name, trade, bound, payout:total};
+        })
+        .sort((a,b) => b.power - a.power || b.payout - a.payout || b.trade - a.trade)
         .filter(r => {
           if (power === null) return true;
           const key = r.name + '|' + r.mode;
           if (seen.has(key)) return false;
           seen.add(key);
           return true;
-        }).map(r => {
-          const {trade, bound, total} = RaidRules.reward(r, boundOnly);
-          return {...r, key:r.name, trade, bound, payout:total};
         });
       if (power !== null) markGoldTableRows(rows);
       const choices = rows.filter(r => r.pick === '선택').length;
