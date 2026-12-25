@@ -48,9 +48,7 @@
   let captureLayout = null;
   let endWatch = null;                 // { famKey, diffKey, charName, wild, until } 레이드 끝("나가기") 대기
   const rememberedCharacters = new Map();
-  let lastEscMenuCheck = -Infinity;
   let escOcrCandidate = null, lastEscSample = '';
-  let escMenuVisible = false;
   const ESC_TITLE_REGION = {x:.444,y:.073,w:.112,h:.057};
   const ESC_NAME_REGION = {x:.107,y:.779,w:.091,h:.031};
   let partyReadRequested = false;
@@ -100,10 +98,8 @@
     rememberedCharacters.clear();
     partyReadRequested = false;
     confirmedLobbyRosters.clear();
-    lastEscMenuCheck = -Infinity;
     escOcrCandidate = null;
     lastEscSample = '';
-    escMenuVisible = false;
     detectedSelf = null;
     lastLobbyRecord = '';
     partyShots.length = 0;
@@ -148,9 +144,13 @@
   // 한 프레임 처리(시험 때는 스샷 캔버스를 바로 넣을 수 있게 분리).
   async function processFrame(f) {
     if (escRequest && Date.now() > escRequest.until) escTimeout();
-    if (await scanCharacterEsc(f)) return;
-    // 아직 입장창을 보고 있으면 HUD의 배경 글자를 레이드로 해석하지 않는다.
-    if (!dialogOpen && await checkHud(f)) return;
+    // 화면을 분류하는 두 영역은 매 프레임 확인하고, 확인된 화면의 상세 판독만 실행한다.
+    const escRegion = gameRegion(f,ESC_TITLE_REGION);
+    const menu = await readRegion(f,escRegion);
+    const hud = await readRegion(f,gameRegion(f,RAID_HUD_REGION),true);
+    if (await scanCharacterEsc(f,menu,escRegion)) return;
+    // 입장창 뒤의 HUD는 입장창이 사라진 다음에 처리한다.
+    if (!dialogOpen && await checkHud(f,hud)) return;
     const dialogRegion = gameRegion(f, DIALOG_REGION);
     const dialogText = await readRegion(f, dialogRegion);
     const dialog = parseDialog(dialogText);
@@ -396,9 +396,9 @@
   }
 
   // 레이드 안 왼쪽 위를 한 번 읽어 두 감시(골드 알림 / 레이드 끝)에 같이 쓴다. 레이드 안 화면(골드 줄이나 레이드 이름)이 보이면 true.
-  async function checkHud(f) {
+  async function checkHud(f, hud) {
     if (rosterWatch && Date.now() >= rosterWatch.until && !document.getElementById('shareTempConfirm')) finishRosterWatch('30초 동안 명단을 확정하지 못함', true);
-    const hud = await readRegion(f, RAID_HUD_REGION, true);
+    hud ??= await readRegion(f,gameRegion(f,RAID_HUD_REGION),true);
     const lines = (hud.data && hud.data.lines) || [];
     const gold = goldFromHud(f, hud);
     if (goldWatch) checkGoldSetting(gold);
@@ -720,7 +720,7 @@
 
   // "골드 보상 설정" 줄이 없으면 null(레이드 밖이거나 시작함), 있으면 { state: 'off' | 'on' | null(아이콘 판별 못 함) }.
   // 켜짐(금화) 아이콘은 2026-11-21 1919x1079 벨가 나메 스샷으로 'on' 판별 확인.
-  async function readGoldHud(f) { return goldFromHud(f, await readRegion(f, RAID_HUD_REGION, true)); }
+  async function readGoldHud(f) { return goldFromHud(f, await readRegion(f,gameRegion(f,RAID_HUD_REGION),true)); }
 
   function goldFromHud(f, hud) {
     const line = ((hud.data && hud.data.lines) || []).find(l => /골드\s*보상/.test(l.text));
@@ -1779,15 +1779,13 @@
     renderCharacterPicker();
   }
 
-  async function scanCharacterEsc(f) {
+  function isEscMenu(title) {
+    return /게임[메매베]뉴/.test(title.replace(/[^가-힣]/g,''));
+  }
+
+  async function scanCharacterEsc(f,menu,region) {
     const user = selectedUser, currentStream = stream;
-    const requested = escRequest || (endWatch?.user === user && Date.now() < endWatch.escUntil);
-    if (!user || (!requested && !escMenuVisible && Date.now()-lastEscMenuCheck < 3500)) return false;
-    lastEscMenuCheck = Date.now();
-    const region = gameRegion(f,ESC_TITLE_REGION);
-    const menu = await readRegion(f,region);
-    escMenuVisible = /게임[메매]뉴/.test(menu.replace(/[^가-힣]/g,''));
-    if (!escMenuVisible) {
+    if (!isEscMenu(menu)) {
       escOcrCandidate = null;
       // 빈 화면마다 기록하지 않고, 메뉴 일부가 읽힌 프레임만 보존한다.
       if (recOn() && /게임|메뉴/.test(menu) && lastEscSample !== menu) {
@@ -1796,6 +1794,7 @@
       }
       return false;
     }
+    if (!user) return true;
     const name = await escName(f,menu);
     if (name && stream === currentStream && selectedUser === user) {
       acceptEscCharacter(name);
