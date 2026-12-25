@@ -47,6 +47,8 @@
   let entryGoldSamples = 0;
   let captureLayout = null;
   let endWatch = null;                 // { famKey, diffKey, charName, wild, until } 레이드 끝("나가기") 대기
+  const rememberedCharacters = new Map();
+  let lastEscMenuCheck = -Infinity;
   let nextCharacter = null;        // 입장 전 선택한 캐릭터. 다음 레이드가 잡히면 소모한다.
   let completedRaid = null;            // 완료 화면이 남아 있는 동안 같은 종료를 다시 처리하지 않는다.
   let rosterWatch = null;
@@ -89,6 +91,8 @@
     stream = null; video = null; endWatch = null; rosterWatch = null; escRequest = null; dialogOpen = false;
     goldWatch = null;
     nextCharacter = null;
+    rememberedCharacters.clear();
+    lastEscMenuCheck = -Infinity;
     detectedSelf = null;
     lastLobbyRecord = '';
     partyShots.length = 0;
@@ -176,11 +180,10 @@
     }
     // 입장 창을 놓쳐도 레이드 HUD에서 감시를 복구한다. HUD 확인은 입장 전후에도 가볍게 수행한다.
     if (!dialog) {
-      const inRaid = await checkHud(f);
       if (escRequest) { await scanEsc(f); return; }
+      if (await scanCharacterEsc(f)) return;
+      const inRaid = await checkHud(f);
       const w = endWatch;
-      if (w && !w.charName &&
-          w.user === selectedUser && Date.now() < w.escUntil) await scanCharacterEsc(f, w);
       if (inRaid || w?.inRaid || w?.escUntil > Date.now()) return;
       if (!w || Date.now() - dialogClosedAt > ENTRY_FLICKER_MS) await scanLobbySelf(f);
     }
@@ -1088,6 +1091,7 @@
       if (partyShots.length > PARTY_SHOTS_MAX) partyShots.shift();
     }
     const current = lobbyCharacter();
+    if (current && state.reads >= 2 && state.candidate === current) rememberCharacter(current,'모집창');
     if (watch?.user === user) watch.switchOffer = state.switchOffer;
     if (previous !== current || previousOffer !== state.switchOffer) {
       if (watch && !entering && previous !== current) confirmCharacter(watch, current, '모집창');
@@ -1111,7 +1115,9 @@
     if (!manual && retry && prior.manual) manual = prior.charName;
     const lobbyName = lobbyCharacter();
     const switchOffer = lobbySwitchOffer();
-    const candidate = manual || (detectedSelf?.candidate === lobbyName ? lobbyName : null);
+    const recentLobby = detectedSelf?.candidate === lobbyName ? lobbyName : null;
+    const remembered = rememberedCharacters.get(selectedUser);
+    const candidate = manual || recentLobby || remembered?.name;
     const name = ownCharacterNames().includes(candidate) ? candidate : null;
     nextCharacter = null;
     if (inRaid) detectedSelf = null;
@@ -1120,7 +1126,7 @@
     startEndWatch(d, name, inRaid);
     endWatch.manual = !!manual;
     endWatch.switchOffer = name ? null : switchOffer;
-    log(`본인 캐릭터: ${name || '선택 필요'} (${manual ? '직접 선택' : name ? '모집창' : '미확인'})`);
+    log(`본인 캐릭터: ${name || '선택 필요'} (${name ? (manual ? '직접 선택' : recentLobby ? '모집창' : remembered.source) : '미확인'})`);
     if (!selectedUser) setStatus('상단 강조에서 본인을 먼저 선택해 주세요', 'warn');
     else if (!name) setStatus(`${raidShort(d.famKey)} · 이번 레이드 캐릭터를 선택해 주세요`, 'warn');
     else if (canJudgeGold) judgeEntryGold(d, name);
@@ -1133,7 +1139,10 @@
     goldWatch = null;
     closeGoldAlert();
     w.manual = source === '직접 선택' && !!name;
-    if (name) w.switchOffer = null;
+    if (name) {
+      w.switchOffer = null;
+      if (source === '레이드 내 파티 목록') rememberCharacter(name,source);
+    }
     w.charName = name || null;
     w.wild = !!name && isWildTarget(name, w.famKey);
     w.escUntil = 0;
@@ -1633,19 +1642,40 @@
   }
 
   // 개편된 ESC는 이름과 콘텐츠 현황이 서로 반대편에 있다.
-  async function escName(f) {
-    const text = await readRegion(f, gameRegion(f,{x:.071,y:.781,w:.162,h:.032}));
-    return text.replace(/\s/g,'');
+  function rememberCharacter(name, source) {
+    if (!ownCharacterNames().includes(name)) return;
+    rememberedCharacters.set(selectedUser,{name,source});
   }
-  async function scanCharacterEsc(f, watch) {
-    const menu = await readRegion(f,gameRegion(f,{x:.43,y:.075,w:.14,h:.055}));
-    if (!/게임\s*메뉴/.test(menu)) return;
-    const text = await escName(f);
-    if (endWatch !== watch || watch.charName || watch.user !== selectedUser || Date.now() >= watch.escUntil) return;
-    const recognized = text.split('\n').map(line => line.replace(/\s/g, ''));
-    const matches = ownCharacterNames().filter(name => recognized.includes(name));
-    if (matches.length !== 1) return;
-    confirmCharacter(watch, matches[0], 'ESC');
+
+  async function escName(f) {
+    const text = await readRegion(f,gameRegion(f,{x:.071,y:.735,w:.162,h:.087}));
+    const lines = text.split('\n').map(line => line.replace(/\s/g,''));
+    const matches = ownCharacterNames().filter(name=>lines.includes(name));
+    return matches.length === 1 ? matches[0] : null;
+  }
+
+  function acceptEscCharacter(name) {
+    const old = rememberedCharacters.get(selectedUser)?.name;
+    rememberCharacter(name,'ESC');
+    detectedSelf = null;
+    const watch = endWatch;
+    if (watch && watch.user === selectedUser && !watch.manual && watch.charName !== name) {
+      confirmCharacter(watch,name,'ESC');
+    }
+    if (old !== name) log('ESC에서 본인 확인: '+name);
+    renderCharacterPicker();
+  }
+
+  async function scanCharacterEsc(f) {
+    const user = selectedUser, currentStream = stream;
+    const requested = endWatch?.user === user && Date.now() < endWatch.escUntil;
+    if (!user || (!requested && Date.now()-lastEscMenuCheck < 3500)) return false;
+    lastEscMenuCheck = Date.now();
+    const menu = await readRegion(f,gameRegion(f,{x:.41,y:.065,w:.18,h:.07}));
+    if (!/게임\s*메뉴/.test(menu)) return false;
+    const name = await escName(f);
+    if (name && stream === currentStream && selectedUser === user) acceptEscCharacter(name);
+    return true;
   }
 
   // 화면 전체 읽기는 줄이 섞이거나 빠져서, 기준 글자 위치만 찾고 그 패널만 크게 다시 읽는다.
@@ -1657,6 +1687,7 @@
     const name = await escName(f);
     const me = characterPoolData.find(c=>c.name===name && ownCharacterNames().includes(name));
     if (!me || !escRequest) return;
+    acceptEscCharacter(name);
     const panel = await readRegion(f,gameRegion(f,{x:.8,y:.235,w:.174,h:.45}),true);
     if (!escRequest || !ownCharacterNames().includes(name)) return;
     const done = [];
@@ -1842,14 +1873,14 @@
     const watch = endWatch;
     select.disabled = !names.length;
     select.value = (watch && watch.user === selectedUser ? watch.charName
-      : nextCharacter?.user === selectedUser ? nextCharacter.name : lobbyCharacter()) || '';
+      : nextCharacter?.user === selectedUser ? nextCharacter.name : lobbyCharacter() || rememberedCharacters.get(selectedUser)?.name) || '';
     const needsName = !!(watch && !watch.charName && watch.user === selectedUser && names.length);
     const waitingForEsc = needsName && Date.now() < watch.escUntil;
     escButton.classList.toggle('hidden', !needsName);
     escButton.disabled = waitingForEsc;
     let message = '';
     if (waitingForEsc) message = '게임에서 ESC를 열어 주세요.';
-    else if (!watch && !nextCharacter && select.value) message = '모집창에서 확인 · 직접 선택하면 우선 적용';
+    else if (!watch && !nextCharacter && select.value) message = (lobbyCharacter() ? '모집창' : rememberedCharacters.get(selectedUser)?.source || '화면')+'에서 확인 · 직접 선택하면 우선 적용';
     else if (!offer && !watch && detectedSelf && !detectedSelf.name) message = '본인 이름이 불분명해요. 캐릭터를 직접 선택해 주세요.';
     hint.classList.toggle('hidden', !message);
     hint.textContent = message;
