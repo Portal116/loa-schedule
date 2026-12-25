@@ -44,6 +44,7 @@
   let lastParty = null;                // { at, items, names }
   let dialogOpen = false, dialogClosedAt = 0;
   let lastEntrySample = -Infinity;
+  let entryGoldSamples = 0;
   let captureLayout = null;
   let endWatch = null;                 // { famKey, diffKey, charName, wild, until } 레이드 끝("나가기") 대기
   let nextCharacter = null;        // 입장 전 선택한 캐릭터. 다음 레이드가 잡히면 소모한다.
@@ -135,6 +136,12 @@
         /입장|골드보상|하시겠습니까/.test(dialogText.replace(/\s/g, ''))) {
       lastEntrySample = Date.now();
       rec('entry-candidate', { text: dialogText, region: dialogRegion, img: shot(f, dialogRegion, 450) });
+    }
+    // 기존 OCR 프레임만 사용한다. 입장 수락 전 설정 변경을 확인할 수 있게 중앙 영역을 남긴다.
+    if (!dialog) entryGoldSamples = 0;
+    else if (recOn() && entryGoldSamples < 6) {
+      rec('gold-entry', {sample: ++entryGoldSamples, dialog, text:dialogText, region:dialogRegion,
+        width:f.width, height:f.height, img:shot(f,dialogRegion,800)});
     }
     if (dialog && !dialogOpen) {
       await scanLobbySelf(f, true);
@@ -365,6 +372,15 @@
       beginRaid({ famKey: titleKey, raidName: raidShort(titleKey), diffKey, diffText: '', left: null }, true);
       log(`입장 창을 놓쳐 레이드 HUD에서 종료 감시 시작: ${endWatch.charName || '캐릭터 미확인'} ${raidShort(titleKey)}`);
     }
+    if (recOn() && endWatch && (gold || titleKey === endWatch.famKey)) {
+      const state = gold ? (gold.state || 'unknown') : 'absent';
+      if (state !== endWatch.lastGoldSample && (endWatch.goldSamples || 0) < 8) {
+        endWatch.lastGoldSample = state;
+        endWatch.goldSamples = (endWatch.goldSamples || 0) + 1;
+        rec('gold-hud', {state, famKey:endWatch.famKey, charName:endWatch.charName,
+          text:lines.map(l=>l.text).join(' '), img:shot(f,gameRegion(f, RAID_HUD_REGION),600)});
+      }
+    }
     if (endWatch && titleKey === endWatch.famKey) {
       detectedSelf = null;
       endWatch.inRaid = true;
@@ -574,8 +590,8 @@
     });
     if (!result || result.status !== 'success') { log(`${on ? '완료 체크' : '체크 해제'} 실패: ${charName} ${RAID_SHORT_NAME[famKey] || famKey}`); return false; }
     const k = `${charName}|${famKey}`;
-    if (on) wildClearsData.set(k, '개별수동'); else wildClearsData.delete(k);
-    renderActiveTabContent();
+    if (result.cleared) wildClearsData.set(k, '개별수동'); else wildClearsData.delete(k);
+    renderRaidStatusDependents();
     return true;
   }
 
@@ -1739,6 +1755,12 @@
 
   window.RaidShare = {
     start, stop, isActive, toggleLog,
+    recordGoldAction(action, payload, result) {
+      if (!isActive() || !recOn()) return;
+      rec('gold-save', {action, version:APP_VERSION, raid:payload.rawRaidTitle || payload.raidKey || payload.field,
+        charName:payload.charName, picks:payload.goldPicks, status:result.status, cleared:result.cleared,
+        updates:result.goldUpdates, enabled:payload.enabled, skipped:payload.skipped});
+    },
     testSound: kind => notify(kind === 'warn' ? 'warn' : 'info'),
     requestEsc, downloadRec,
     // 시험용(스샷 캔버스를 바로 넣어 보기)

@@ -192,7 +192,7 @@
           <span class="font-bold text-lg text-white tracking-wide whitespace-nowrap"><span class="mark-narrow">공대</span><span class="mark-wide">로아 공대</span></span>
           <!-- 마크(로고 텍스트)는 A가 "미니"로 접힐 때만 같이 줄어든다(축약형 단계에서는 로고는 풀네임 유지) -->
           <button onclick="openInfoModal('changelog')" class="text-[10px] font-mono font-bold px-1.5 sm:px-2 py-0.5 rounded bg-yellow-500/10 text-yellow-400 border border-yellow-500/30 hover:bg-yellow-500/20 transition cursor-pointer" title="클릭하여 업데이트 이력 확인">
-            v3.1
+            v3.0
           </button>
         </div>
 
@@ -294,8 +294,8 @@
     <div id="sectionSchedule">
       <aside id="releaseNotice31" aria-labelledby="releaseNotice31Title" class="hidden mb-4 rounded-xl border border-yellow-600/30 bg-yellow-500/5 p-4 text-xs text-gray-300 leading-relaxed">
         <div class="flex items-center justify-between gap-3 mb-1">
-          <h2 id="releaseNotice31Title" class="text-sm font-bold text-yellow-400">v3.1 업데이트 안내</h2>
-          <button id="dismissNotice31" class="text-gray-400 hover:text-white px-2 py-1" aria-label="v3.1 업데이트 안내 닫기">닫기</button>
+          <h2 id="releaseNotice31Title" class="text-sm font-bold text-yellow-400">v3.0 업데이트 안내</h2>
+          <button id="dismissNotice31" class="text-gray-400 hover:text-white px-2 py-1" aria-label="v3.0 업데이트 안내 닫기">닫기</button>
         </div>
         <p>레이드 개편에 따라 기존 일정표가 초기화되었습니다.</p>
         <p>원정대별로 아이템 레벨이 높은 캐릭터를 최대 6명까지 골드 획득 캐릭터로 지정했습니다. 이후 지정한 캐릭터는 매주 초기화되지 않습니다.</p>
@@ -1048,8 +1048,8 @@
             <h4 class="font-bold text-xs mb-1.5 text-yellow-400">Q. (1/2)과 레이드 완료 표시가 왜 다른가요?</h4>
             <ul class="text-xs text-gray-300 space-y-1 list-disc pl-4">
               <li>이름 옆 숫자는 이번 주에 골드를 받았다고 기록한 레이드 수입니다. 캐릭터당 주 2회까지 받습니다.</li>
-              <li>캐릭터 카드에서 [주간 골드]를 펼치고 1관문에서 골드를 받았다면 [수령], 받지 않았다면 [미수령]을 누르세요. 2관문에서 다시 기록할 필요는 없습니다.</li>
-              <li>레이드만 완료하면 수령 여부가 미확인으로 남습니다. 잘못 기록했다면 [해제]를 눌러도 완료 표시는 유지됩니다.</li>
+              <li>실제와 다르면 [주간 골드]에서 [수령]이나 [미수령]을 누르세요. 1관문에서 미리 기록해도 됩니다. 완료를 취소하면 자동 기록만 삭제되며 직접 입력한 값은 유지됩니다.</li>
+              <li>완료 체크 시 추천·선택 레이드는 수령, 추천 제외는 미수령으로 자동 기록합니다. 전투력 등 정보가 부족하면 확인이 필요합니다.</li>
               <li>수요일 오전 6시에 주간 수령 횟수만 초기화됩니다. 골드 캐릭터 지정은 유지됩니다.</li>
             </ul>
           </div>
@@ -1110,7 +1110,7 @@
           <div class="bg-[#0d1117] p-3.5 rounded-xl border border-gray-800">
             <h4 class="font-bold text-xs mb-1.5 text-yellow-400">Q. 화면 공유가 노란 창(골드 받을지 확인)을 띄워요!</h4>
             <p class="text-xs text-gray-300 leading-relaxed">
-              우선순위가 높은 레이드 중 일정표에도 이번 주 기록에도 없는 게 있으면, 거기서 골드를 받을지 몰라서 직접 판단하도록 알려 줍니다. 이미 다녀온 레이드는 [캐릭터 현황]에서 완료를 체크하고 [주간 골드]에서 수령 여부도 기록해 주세요.<br>
+              우선순위가 높은 레이드 중 일정표에도 이번 주 기록에도 없는 게 있으면, 거기서 골드를 받을지 몰라서 직접 판단하도록 알려 줍니다. 이미 다녀온 레이드는 [캐릭터 현황]에서 완료를 체크하고 [주간 골드]에서 자동 기록을 확인해 주세요.<br>
               화면 공유를 켠 채로 일정표에 없는 레이드에 들어가면 자동으로 체크됩니다. 게임 메뉴(ESC) 오른쪽 목록에 레이드를 넣어 두셨다면, 메뉴를 연 채 상태 바의 [ESC 읽기]를 누르면 그 목록대로 맞춰 줍니다.
             </p>
           </div>
@@ -1158,7 +1158,7 @@
         <div id="infoContentChangelog" class="space-y-3 hidden">
           <div class="border-l-2 border-yellow-500 pl-3 py-1 mb-3">
             <div class="flex items-center justify-between gap-2">
-              <span class="font-bold text-white text-xs">v3.1 - 레이드 및 골드 시스템 개편</span>
+              <span class="font-bold text-white text-xs">v3.0 - 레이드 및 골드 시스템 개편</span>
               <span class="text-[11px] text-gray-500 shrink-0">2026.12.25</span>
             </div>
             <h4 class="mt-3 text-xs font-semibold text-yellow-400">레이드</h4>
@@ -1179,7 +1179,7 @@
             <h4 class="mt-3 text-xs font-semibold text-yellow-400">캐릭터 현황</h4>
             <ul class="text-xs text-gray-400 mt-1 space-y-0.5 list-disc pl-3">
               <li>캐릭터별 전투력 표시 및 개별 갱신 기능 추가</li>
-              <li>주간 골드 수령·미수령 기록 기능 추가</li>
+              <li>레이드 완료 시 추천 기준으로 골드 수령·미수령 자동 기록 및 직접 수정 가능</li>
               <li>주간 초기화 기준을 수요일 오전 6시로 통일</li>
             </ul>
             <h4 class="mt-3 text-xs font-semibold text-yellow-400">기타</h4>
@@ -1615,6 +1615,9 @@
     //    응답 유실로 서버와 어긋난 화면을 남기지 않는다.
     async function saveAction(action, payload, opts) {
       opts = opts || {};
+      if (action === 'toggleWildClear' || action === 'completeRaidProgress') {
+        payload = {...payload, ...completionGoldPlan(action, payload)};
+      }
       let result = await fetchActionOnce(action, payload, opts.loadingText, opts.errorLabel);
 
       if (result.status !== 'success' && result.code === 'LOCK_BUSY') {
@@ -1630,6 +1633,15 @@
             '저장 실패'
           );
           location.reload();
+        }
+      }
+      if (['toggleWildClear','completeRaidProgress','cancelRaidProgress','setRaidCharacter'].includes(action)) {
+        window.RaidShare?.recordGoldAction?.(action,payload,result);
+      }
+      if (result.status === 'success' && result.goldUpdates) {
+        for (const {name,key,stamp} of result.goldUpdates) {
+          const row = raidChars.get(name);
+          if (row && gateColumns[key]) row[gateColumns[key]] = stamp;
         }
       }
       return result;
@@ -1802,7 +1814,7 @@
     const RAID_STATUS_POLL_MS = 15000;
     // 운영(index.html)에 배포된 실제 버전. Config 시트 '앱버전' 값과 달라지면 새로고침을 유도한다.
     // dev.html은 빌드 번호가 세션마다 바뀌므로 이 체크 자체를 IS_DEV로 건너뛴다.
-    const APP_VERSION = '3.1';
+    const APP_VERSION = '3.0';
     const noticeKey31 = IS_DEV ? 'loa_notice_31_dev' : 'loa_notice_31';
     const notice31 = document.getElementById('releaseNotice31');
     if (localStorage.getItem(noticeKey31) !== 'closed') notice31.classList.remove('hidden');
@@ -2651,10 +2663,31 @@
       const selected = goldEligibleCharNames.has(c.name);
       return {count,selected,boundOnly:!selected && count>=6};
     }
+    function completionGoldPlan(action, data) {
+      const block = action === 'completeRaidProgress';
+      const title = block ? data.rawRaidTitle : '';
+      const key = block ? getRaidFamilyKey(title) : data.raidKey;
+      if (!gateColumns[key] || !raidCharsReady) return {};
+      const names = block
+        ? getEffectiveBlockSlots(data.sheetId, data.blockIndex, title).slots.map(slot=>slot.name)
+        : [data.charName];
+      const goldPicks = [];
+      for (const name of new Set(names)) {
+        if (payoutState(name,key) !== 'open') continue;
+        // 추천과 선택 구간은 이번 완료에 한 칸을 사용한다. 미조회·조건 미달은 추정하지 않는다.
+        if (!getGoldRaidCandidates(name,title).some(r=>r.key===key)) continue;
+        goldPicks.push({name,pick:computeGoldTiers(name,title)[key]});
+      }
+      return {goldWeek:raidWeek(),goldPicks};
+    }
+    function isAutoPayout(name,key) {
+      const stamp=raidChars.get(name)?.[gateColumns[key]];
+      return stamp==='A'+raidWeek() || stamp==='AN'+raidWeek();
+    }
     function payoutState(name,key) {
       const stamp=raidChars.get(name)?.[gateColumns[key]];
-      if(stamp===raidWeek()) return 'paid';
-      if(stamp==='N'+raidWeek()) return 'skip';
+      if(stamp===raidWeek() || stamp==='A'+raidWeek()) return 'paid';
+      if(stamp==='N'+raidWeek() || stamp==='AN'+raidWeek()) return 'skip';
       return getCharRaidStatus(name,key) ? 'unknown' : 'open';
     }
     function weeklyGold(name) {
@@ -4328,7 +4361,7 @@
       renderCurrentRaidsBadge();
 
       // 서버가 완료 처리 때 Wild_Clears에 V/W를 남기므로 같이 받는다(안 받으면 잠깐 "미완료"로 보인다).
-      await refreshSheets(['Raid_Status', 'Config', 'Wild_Clears'], true);
+      await refreshSheets(['Raid_Status', 'Config', 'Wild_Clears', 'Raid_Characters'], true);
     }
 
     // '완료 처리' 버튼 - 누른 시점에 Raid_Status를 다시 받아 아직 진행중인지/시작한 지 얼마나 됐는지부터 확인한다.
@@ -4399,7 +4432,7 @@
       renderCurrentRaidsBadge();
 
       // 완료된 블록을 되돌리면 서버가 Wild_Clears 일정완료 기록도 지우므로 같이 받는다.
-      await refreshSheets(['Wild_Clears'], true);
+      await refreshSheets(['Wild_Clears','Raid_Characters'], true);
     }
 
     // 헤더의 '현재 레이드' 배지 - 진행중 레이드가 없어도 만찬 확인/등록을 위해 항상 보인다.
@@ -4733,8 +4766,8 @@
       if (result.status !== 'success') return;
 
       const wcKey = `${charName}|${raidKey}`;
-      if (curStatus === 'W') wildClearsData.delete(wcKey); else wildClearsData.set(wcKey, '개별수동');
-      renderPoolView();
+      if (result.cleared) wildClearsData.set(wcKey, '개별수동'); else wildClearsData.delete(wcKey);
+      renderRaidStatusDependents();
     }
 
     // 본인 캐릭터의 예정 레벨(Character_Pool G열)을 직접 수정한다 - 비우면 취소, 숫자를 넣으면 그 값으로 고정
@@ -5062,14 +5095,14 @@
           <button class="rounded border px-2 py-1 ${account.selected?'border-yellow-700 text-yellow-300':'border-gray-700 text-gray-400'}" ${edit?'':'disabled'} onclick="changeRaidChar('${id}','gold')">${label} · ${account.count}/6</button>
         </div>
         ${state?`<div class="text-amber-400">${escapeHtml(state)}${power?' · 이전 값 사용':''}</div>`:''}
-        <details data-gold="${escapeHtml(c.name)}"><summary class="cursor-pointer text-gray-300">주간 골드 ${unknown?'<span class="text-amber-400">수령 확인 필요 '+unknown+'건</span>':'· 추천 및 수령 기록'}</summary>
+        <details data-gold="${escapeHtml(c.name)}"><summary class="cursor-pointer text-gray-300">주간 골드 ${unknown?'<span class="text-amber-400">수령 확인 필요 '+unknown+'건</span>':Object.keys(gateColumns).some(k=>isAutoPayout(c.name,k))?'· 자동 기록 확인 및 수정':'· 추천 및 수령 기록'}</summary>
           ${Object.keys(gateColumns).map(key=>{
-            const r=candidates.find(x=>x.key===key), st=payoutState(c.name,key);
+            const r=candidates.find(x=>x.key===key), st=payoutState(c.name,key), auto=isAutoPayout(c.name,key);
             const hint=r ? r.mode+' '+r.diff+' · 유통 '+r.trade.toLocaleString('ko-KR')+' / 귀속 '+r.bound.toLocaleString('ko-KR') : power?'조건 미달':'전투력 미확인';
             return `<div class="mt-2 border-t border-gray-700 pt-2">
               <div class="flex items-center justify-between gap-1"><strong>${RAID_SHORT_NAME[key]}</strong>
-              <span class="text-gray-400">${({paid:'수령',skip:'미수령',unknown:'완료 · 미확인',open:'미기록'})[st]}</span>
-              ${edit?`<div class="flex gap-2">${[['paid','수령'],['skip','미수령'],['clear','해제']].map(([v,t])=>`<button class="hover:text-white disabled:text-gray-600 text-cyan-300" ${v===st||v==='clear'&&!['paid','skip'].includes(st)?'disabled':''} onclick="changeRaidChar('${id}','${key}','${v}')">${t}</button>`).join('')}</div>`:''}</div>
+              <span class="text-gray-400">${auto?'자동 · ':''}${({paid:'수령',skip:'미수령',unknown:'완료 · 미확인',open:'미기록'})[st]}</span>
+              ${edit?`<div class="flex gap-2">${[['paid','수령'],['skip','미수령'],['clear','해제']].map(([v,t])=>`<button class="hover:text-white disabled:text-gray-600 text-cyan-300" ${(v===st&&!auto)||v==='clear'&&!['paid','skip'].includes(st)?'disabled':''} onclick="changeRaidChar('${id}','${key}','${v}')">${t}</button>`).join('')}</div>`:''}</div>
               <div class="text-gray-400 mt-1">${r?.scheduled?'편성':'예상'} · ${escapeHtml(hint)}</div></div>`;
           }).join('')}
         </details></div>`;
@@ -5132,7 +5165,7 @@
         const {used:doneCount,unknown}=weeklyGold(c.name);
         const isFull = doneCount === GOLD_SLOT_LIMIT;
         const progressColor = isFull ? 'bg-emerald-500' : 'bg-yellow-500';
-        const counterHtml = `<span class="text-[11px] font-mono font-normal ${isFull ? 'text-emerald-400' : 'text-gray-400'}" title="이번 주 직접 확인한 골드 수령 횟수">(${doneCount}/${GOLD_SLOT_LIMIT})</span>`;
+        const counterHtml = `<span class="text-[11px] font-mono font-normal ${isFull ? 'text-emerald-400' : 'text-gray-400'}" title="이번 주 골드 수령 횟수 (자동 추정 포함)">(${doneCount}/${GOLD_SLOT_LIMIT})</span>`;
         const progressHtml = `<div class="w-full bg-[#0d1117] h-1.5 rounded-full overflow-hidden border border-gray-800">
           <div class="h-full transition-all duration-300 ${progressColor}" style="width: ${doneCount / GOLD_SLOT_LIMIT * 100}%"></div>
         </div>`;
@@ -5379,9 +5412,9 @@
     //   한쪽만 획득   -> MAYBE (선택 구간: w를 어떻게 보느냐에 따라 갈림)
     function computeGoldTiers(name,title='') {
       const candidates=getGoldRaidCandidates(name,title);
-      const {used,unknown}=weeklyGold(name);
+      const {used}=weeklyGold(name);
       const slots=Math.max(0,GOLD_SLOT_LIMIT-used);
-      const pending=candidates.filter(r=>payoutState(name,r.key)==='open');
+      const pending=candidates.filter(r=>['open','unknown'].includes(payoutState(name,r.key)));
       const low=goldStatusAt(pending,BOUND_GOLD_WEIGHT_LOW,slots);
       const high=goldStatusAt(pending,BOUND_GOLD_WEIGHT_HIGH,slots);
       const map={};
@@ -5389,9 +5422,8 @@
         const state=payoutState(name,key);
         if(state==='paid') map[key]='EARN';
         else if(state==='skip') map[key]='NONE';
-        else if(state==='unknown'||!combatPower(name)) map[key]='UNKNOWN';
+        else if(!combatPower(name)) map[key]='UNKNOWN';
         else if(!low[key]||!slots||(low[key]==='out'&&high[key]==='out')) map[key]='NONE';
-        else if(unknown) map[key]='UNKNOWN';
         else map[key]=low[key]==='in'&&high[key]==='in'?'EARN':'MAYBE';
       }
       return map;
