@@ -180,7 +180,7 @@
           <span class="w-24 text-right">${gold(r.value)}</span></div>`;
       }).join('');
       document.getElementById('scRaids').innerHTML = raids.map(([name, coin]) =>
-        `<div>${name} · ${fmtGold(coin)}개${eligible ? ' · 구매 후 ' + fmtGold(coin - cost) + '개' : ''}</div>`).join('');
+        `<div>${name} · ${fmtGold(coin)}개</div>`).join('');
     }
 
     async function scLoad() {
