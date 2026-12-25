@@ -45,7 +45,7 @@
       <div class="card-bg p-3 sm:p-4 rounded-xl mb-4">
         <div class="flex flex-wrap items-center gap-x-4 gap-y-3">
           <div class="flex items-center gap-2 text-xs text-gray-400">
-            <label for="scLevel">캐릭터 레벨</label>
+            <label for="scLevel">아이템 레벨</label>
             <div class="flex items-center">
               <button type="button" data-level-step="-10" class="h-8 px-2 rounded-l-md border border-r-0 border-gray-700 bg-gray-800 text-gray-300 hover:bg-gray-700 hover:text-white font-semibold tnum transition">-10</button>
               <input id="scLevel" type="number" step="0.01" min="0" inputmode="decimal"
@@ -68,7 +68,7 @@
           </div>
         </div>
         <p class="mt-3 text-[11px] text-gray-500 leading-relaxed">
-          골드/코인 = 1회 구매 가치 ÷ 필요 코인 · 누적 = 1위부터 주간 제한만큼 다 샀을 때 코인(구매 X 제외) · 랜덤 상자는 확률 평균
+          캐릭터별 주간 구매 한도 · 아이템 레벨 1700 이상 · 구매 횟수를 선택하면 필요한 코인과 거래소 기준 재료 가치를 계산해요.
         </p>
       </div>
 
@@ -78,7 +78,7 @@
       <details class="card-bg rounded-xl mt-6 group">
         <summary class="cursor-pointer select-none px-4 py-3 text-sm font-semibold text-gray-300 flex items-center gap-2">
           <i data-lucide="chevron-right" class="w-4 h-4 transition group-open:rotate-90"></i>
-          레이드별 주간 싱글코인
+          레이드별 싱글코인 · 난이도 공통
         </summary>
         <div id="scRaids" class="px-4 pb-4 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-x-6 gap-y-1 text-xs"></div>
       </details>
@@ -88,8 +88,6 @@
   <script>
     const SHEET_ID = '1ckhKkvx9dPR5XdGsDZhKUILwku-ubO1CijUjBSI94p0';
     const TABS = [{ id: 'singlecoin', label: '싱글코인 계산기' }];
-    // 이 레벨부터 상위 재료(위대한/결정/상급)만 쓰고, 하위 재료는 5:1로 바꿔서만 쓴다
-    const UPPER_TIER_LEVEL = 1730;
 
     const store = {
       get(k) { try { return localStorage.getItem('loaTools.' + k); } catch (e) { return null; } },
@@ -111,7 +109,6 @@
     const str = v => String(v ?? '').trim();
     const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const fmtGold = v => Math.round(v).toLocaleString('ko-KR');
-    const fmtEff = v => v.toLocaleString('ko-KR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
     /* ---------------- 탭 ---------------- */
     function renderTabNav(active) {
@@ -133,399 +130,115 @@
     });
 
     /* ---------------- 싱글코인 ---------------- */
-    const sc = {
-      data: null,
-      level: num(store.get('sc.level')) ?? UPPER_TIER_LEVEL,
-      basis: store.get('sc.basis') === 'yday' ? 'yday' : 'min',
-      open: new Set(),
-      skip: new Set((() => { try { return JSON.parse(store.get('sc.skip') || '[]'); } catch (e) { return []; } })())
-    };
+    const shop = [
+      { name: '생명의 파괴석', qty: 20, limit: 5, coin: 70 },
+      { name: '생명의 수호석', qty: 20, limit: 15, coin: 70 },
+      { name: '루멘테르 융화 재료', qty: 10, limit: 5, coin: 70 }
+    ];
+    const raids = [['벨가르딘', 4400], ['지평의 성당', 3400], ['세르카', 3400]];
+    const counts = shop.map(item => item.limit);
+    const level = document.getElementById('scLevel');
+    const list = document.getElementById('scList');
+    const status = document.getElementById('scStatus');
+    const refresh = document.getElementById('scRefresh');
+    level.value = num(store.get('sc.level')) ?? 1700;
+    let basis = store.get('sc.basis') === 'yday' ? 'yday' : 'min';
+    let prices = [];
 
-    async function scLoad() {
-      const status = document.getElementById('scStatus');
-      status.textContent = '불러오는 중…';
-      status.classList.remove('hidden');
-      document.getElementById('scList').innerHTML = '';
-      try {
-        const [shop, choices, convert, prices, raids, config] = await Promise.all(
-          ['SingleCoin_Shop', 'SingleCoin_Choices', 'SingleCoin_Convert', 'Market_Prices', 'SingleCoin_Raids', 'Config'].map(loadSheet));
-        sc.data = scParse({ shop, choices, convert, prices, raids, config });
-        status.classList.add('hidden');
-        scRender();
-        scRenderRaids();
-      } catch (e) {
-        status.textContent = '데이터를 불러오지 못했습니다. 잠시 후 새로고침해 주세요. (' + e.message + ')';
-      }
-    }
-
-    function scParse(raw) {
-      const shop = raw.shop.filter(r => str(r['품목명'])).map(r => ({
-        name: str(r['품목명']), qty: num(r['1회 수량']) || 1, coin: num(r['필요 코인']) || 0,
-        limit: num(r['구매 제한']), minLv: num(r['최소 레벨']), maxLv: num(r['최대 레벨']), note: str(r['비고'])
-      }));
-
-      const choiceMap = new Map();
-      raw.choices.forEach(r => {
-        const shopName = str(r['상점 품목']);
-        const choiceName = str(r['선택지']);
-        if (!shopName || !choiceName) return;
-        const key = shopName + '\u0000' + choiceName;
-        if (!choiceMap.has(key)) {
-          choiceMap.set(key, {
-            shop: shopName, name: choiceName, type: str(r['방식']),
-            cost: num(r['필요 수량']) || 1, gold: num(r['추가 골드']) || 0,
-            limit: '', note: '', comps: []
-          });
-        }
-        const ch = choiceMap.get(key);
-        if (str(r['교환 제한'])) ch.limit = str(r['교환 제한']);
-        if (str(r['비고'])) ch.note = str(r['비고']);
-        ch.comps.push({ name: str(r['구성품']), qty: num(r['구성 수량']) || 0, prob: num(r['확률']), maxLv: num(r['최대 레벨']) });
-      });
-
-      const shardPouches = [], lowerToUpper = {}, gems = {};
-      raw.convert.forEach(r => {
-        const kind = str(r['구분']), name = str(r['이름']), target = str(r['환산 대상']), ratio = num(r['비율']);
-        if (!kind || ratio == null) return;
-        if (kind === '파편 단가') shardPouches.push({ pouch: name, count: ratio });
-        else if (kind.startsWith('상위 재료')) lowerToUpper[name] = { upper: target, ratio };
-        else if (kind === '젬') (gems[name] = gems[name] || []).push({ item: target, grade: str(r['대상 등급']), weight: ratio });
-      });
-
-      const prices = raw.prices.filter(r => str(r['품목명'])).map(r => ({
-        name: str(r['품목명']), grade: str(r['등급']), bundle: num(r['묶음 수량']) || 1,
-        min: num(r['최저가']), yday: num(r['전일 평균가'])
-      }));
-
-      const updatedRow = raw.config.find(r => str(r['키']) === '시세_최종갱신');
-      return {
-        shop, choices: [...choiceMap.values()], shardPouches, lowerToUpper, gems, prices,
-        upperSet: new Set(Object.values(lowerToUpper).map(v => v.upper)),
-        raids: raw.raids.filter(r => str(r['레이드'])).map(r => ({ name: str(r['레이드']), coin: num(r['싱글코인']) || 0 })),
-        updated: updatedRow ? str(updatedRow['값']) : ''
-      };
-    }
-
-    function scMakePricer(d) {
-      const plain = new Map(), byGrade = new Map();
-      d.prices.forEach(p => {
-        // 거래가 없던 품목은 전일 평균가가 0으로 오므로 최저가로 대신한다
-        const raw = sc.basis === 'yday' && p.yday > 0 ? p.yday : p.min;
-        if (raw == null) return;
-        const unit = raw / p.bundle;
-        if (!plain.has(p.name)) plain.set(p.name, unit);
-        byGrade.set(p.name + '|' + p.grade, unit);
-      });
-      const missing = new Set();
-      const upperMode = sc.level >= UPPER_TIER_LEVEL;
-      const memo = new Map();
-
-      function valueOf(name) {
-        if (memo.has(name)) return memo.get(name);
-        let v;
-        if (d.gems[name]) {
-          v = d.gems[name].reduce((sum, g) => {
-            const u = byGrade.get(g.item + '|' + g.grade);
-            if (u == null) missing.add(`${g.item} (${g.grade})`);
-            return sum + g.weight * (u || 0);
-          }, 0);
-        } else if (upperMode && d.lowerToUpper[name]) {
-          const c = d.lowerToUpper[name];
-          v = c.ratio * valueOf(c.upper);
-        } else if (plain.has(name)) {
-          v = plain.get(name);
-        } else if (name === '운명의 파편') {
-          const units = d.shardPouches.map(s => plain.has(s.pouch) ? plain.get(s.pouch) / s.count : null).filter(x => x != null);
-          if (!units.length) missing.add(name);
-          v = units.length ? Math.min(...units) : 0;
-        } else {
-          missing.add(name);
-          v = 0;
-        }
-        memo.set(name, v);
-        return v;
-      }
-      const convertOf = name => (upperMode && d.lowerToUpper[name]) || null;
-      return { valueOf, convertOf, missing };
-    }
-
-    const scUnneeded = c => c.maxLv != null && sc.level >= c.maxLv;
-
-    function scEvalChoice(ch, d, pricer) {
-      let comps = ch.comps;
-      if (sc.level < UPPER_TIER_LEVEL) {
-        if (ch.type === '선택') comps = comps.filter(c => !d.upperSet.has(c.name));
-        else if (comps.some(c => d.upperSet.has(c.name))) return null;
-      }
-      const valued = comps.map(c => {
-        const unit = pricer.valueOf(c.name);
-        return { ...c, unit, total: unit * c.qty, conv: pricer.convertOf(c.name) };
-      });
-      // 선택형은 '최대 레벨' 이상이면 더 필요 없는 재료라 후보에서 뺀다 (예: 1660 이상이면 업화 [11-14])
-      const pool = ch.type === '선택' ? valued.filter(c => !scUnneeded(c)) : valued;
-      if (!pool.length) return null;
-      let gross, pick = null;
-      if (ch.type === '선택') {
-        pick = pool.reduce((a, b) => (b.total > a.total ? b : a));
-        gross = pick.total;
-      } else if (ch.type === '랜덤') {
-        // 확률(%)이 적힌 선택지는 그 비율로, 없으면 구성품이 같은 확률로 나온다고 본다
-        gross = pool.some(c => c.prob != null)
-          ? pool.reduce((s, c) => s + c.total * (c.prob || 0) / 100, 0)
-          : pool.reduce((s, c) => s + c.total, 0) / pool.length;
-      } else {
-        gross = pool.reduce((s, c) => s + c.total, 0);
-      }
-      return { ...ch, comps: valued, pick, gross, perUnit: (gross - ch.gold) / ch.cost };
-    }
-
-    function scCompute() {
-      const d = sc.data;
-      const pricer = scMakePricer(d);
-      const lv = sc.level;
-      const items = d.shop
-        .filter(s => (s.minLv == null || lv >= s.minLv) && (s.maxLv == null || lv < s.maxLv))
-        .map(s => {
-          const evals = d.choices.filter(c => c.shop === s.name).map(c => scEvalChoice(c, d, pricer)).filter(Boolean)
-            .sort((a, b) => b.perUnit - a.perUnit);
-          const best = evals[0] || null;
-          const perPurchase = best ? best.perUnit * s.qty : 0;
-          return { ...s, evals, best, perPurchase, eff: s.coin ? perPurchase / s.coin : 0 };
-        })
-        .sort((a, b) => b.eff - a.eff);
-      return { items, missing: [...pricer.missing] };
-    }
-
-    const TYPE_STYLE = {
-      '선택': 'text-sky-300 border-sky-700/60 bg-sky-500/10',
-      '랜덤': 'text-fuchsia-300 border-fuchsia-700/60 bg-fuchsia-500/10',
-      '전부': 'text-emerald-300 border-emerald-700/60 bg-emerald-500/10',
-      '그대로': 'text-gray-300 border-gray-600 bg-gray-500/10'
-    };
-    const typeBadge = t => `<span class="shrink-0 text-[10px] px-1.5 py-0.5 rounded border ${TYPE_STYLE[t] || TYPE_STYLE['그대로']}">${esc(t)}</span>`;
-
-    // 받침 없거나 ㄹ 받침이면 '로', 그 외 받침이면 '으로'
-    function withRo(word) {
-      const code = word.charCodeAt(word.length - 1) - 0xAC00;
-      if (code < 0 || code > 11171) return word + '로';
-      const jong = code % 28;
-      return word + (jong === 0 || jong === 8 ? '로' : '으로');
-    }
-
-    function scChoiceLabel(best) {
-      if (!best) return '<span class="text-gray-500">교환 가능한 선택지 없음</span>';
-      if (best.name === '그대로 사용') {
-        const conv = best.comps[0] && best.comps[0].conv;
-        return conv
-          ? `<span class="text-gray-300">${esc(withRo(conv.upper))} 교환</span> <span class="text-gray-500">(${Math.round(1 / conv.ratio)}:1)</span>`
-          : '<span class="text-gray-400">그대로 사용</span>';
-      }
-      const pick = best.pick ? ` <span class="text-gray-500">→ ${esc(best.pick.name)} ×${best.pick.qty}</span>` : '';
-      return `<span class="text-gray-300">${esc(best.name)}</span>${pick}`;
+    function estimate(item, count, rows, field) {
+      const row = rows.find(r => str(r['품목명']) === item.name);
+      const bundle = num(row?.['묶음 수량']);
+      const price = num(row?.[field]);
+      const qty = item.qty * count;
+      const value = !qty ? 0 : bundle > 0 && price > 0 ? qty * price / bundle : null;
+      return { qty, coins: count * item.coin, value };
     }
 
     function scRender() {
-      if (!sc.data) return;
-      const { items, missing } = scCompute();
-      const list = document.getElementById('scList');
-      document.getElementById('scUpdated').textContent = sc.data.updated ? `시세 ${sc.data.updated}` : '';
-      if (!items.length) {
-        list.innerHTML = '<div class="text-sm text-gray-500 py-10 text-center">이 레벨에서 살 수 있는 품목이 없습니다.</div>';
-        return;
-      }
-      const maxEff = Math.max(...items.map(i => i.eff), 0.0001);
-      const warn = missing.length
-        ? `<div class="text-[11px] text-amber-400 flex items-start gap-1.5 mb-2"><i data-lucide="alert-triangle" class="w-3.5 h-3.5 shrink-0 mt-px"></i><span>시세를 못 찾은 재료(0골드로 계산): ${missing.map(esc).join(', ')}</span></div>`
-        : '';
-
-      let cumCoin = 0;
-      list.innerHTML = warn + items.map((it, idx) => {
-        const choices = sc.data.choices.filter(c => c.shop === it.name);
-        // 선택지 하나 + 구성품 하나(그대로 사용 등)는 펼쳐도 같은 내용이라 펼치기를 두지 않는다
-        const expandable = choices.length > 1 || (choices[0] && choices[0].comps.length > 1);
-        const open = expandable && sc.open.has(it.name);
-        const skipped = sc.skip.has(it.name);
-        if (!skipped) cumCoin += (it.limit || 1) * it.coin;
-        const dim = skipped ? 'opacity-40' : '';
-        const barPct = Math.max(0, it.eff / maxEff * 100);
-        const weekly = it.limit ? `주간 ${it.limit}회 · 최대 ${fmtGold(it.limit * it.coin)}코인` : '';
-        return `
-        <div class="card-bg rounded-xl overflow-hidden">
-          <div ${expandable ? `data-sc-item="${esc(it.name)}" role="button" tabindex="0" aria-expanded="${open}"` : ''} class="block w-full text-left px-3 sm:px-4 py-3 ${expandable ? 'cursor-pointer hover:bg-white/[0.02] transition' : ''}">
-            <div class="flex items-center gap-3">
-              <span class="w-6 shrink-0 text-center text-sm font-bold tnum ${dim} ${idx < 3 ? 'text-yellow-400' : 'text-gray-500'}">${idx + 1}</span>
-              <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-2 flex-wrap ${dim}">
-                  <span class="font-semibold text-white">${esc(it.name)}</span>
-                  ${it.note ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-gray-800 text-gray-400">${esc(it.note)}</span>` : ''}
-                </div>
-                <div class="mt-0.5 text-xs truncate ${dim}">${scChoiceLabel(it.best)}</div>
-                <div class="mt-1 flex items-center gap-2 flex-wrap">
-                  <span class="text-[11px] text-gray-500 tnum ${dim}">${it.qty.toLocaleString('ko-KR')}개 · ${it.coin.toLocaleString('ko-KR')}코인${weekly ? ' · ' + weekly : ''}</span>
-                  <button type="button" data-sc-skip="${esc(it.name)}" title="누적 코인 계산에 넣을지 정합니다" class="shrink-0 text-[10px] px-1.5 py-0.5 rounded border transition ${skipped ? 'text-rose-300 border-rose-700/60 bg-rose-500/10 hover:bg-rose-500/20' : 'text-gray-400 border-gray-700 hover:text-white hover:border-gray-500'}">${skipped ? '구매 X' : '구매'}</button>
-                </div>
-              </div>
-              <div class="text-right shrink-0 ${dim}">
-                <div class="text-base sm:text-lg font-bold text-yellow-400 tnum leading-tight">${fmtEff(it.eff)}</div>
-                <div class="text-[10px] text-gray-500">골드/코인</div>
-                <div class="text-[11px] text-gray-400 tnum mt-0.5">1회 ${fmtGold(it.perPurchase)}G</div>
-                ${skipped
-                  ? '<div class="text-[11px] text-gray-500">누적 제외</div>'
-                  : `<div class="text-[11px] text-sky-300/80 tnum" title="1위부터 이 품목까지 주간 제한만큼 살 때 드는 코인 (구매 X 품목 제외)">누적 ${cumCoin.toLocaleString('ko-KR')}코인</div>`}
-              </div>
-              ${expandable ? `<i data-lucide="chevron-down" class="w-4 h-4 text-gray-500 shrink-0 transition ${open ? 'rotate-180' : ''}"></i>` : '<span class="w-4 shrink-0"></span>'}
-            </div>
-            <div class="mt-2 ml-9 h-1 rounded-full bg-gray-800 overflow-hidden"><div class="h-full bg-yellow-500/70" style="width:${barPct.toFixed(1)}%"></div></div>
-          </div>
-          ${open ? scRenderDetail(it) : ''}
-        </div>`;
-      }).join('');
-      if (window.lucide) lucide.createIcons();
-    }
-
-    const BEST_TAG = '<span class="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-yellow-500/15 text-yellow-400 border border-yellow-600/40">최선</span>';
-
-    function scCompText(c, withProb) {
-      const conv = c.conv ? ` → ${esc(c.conv.upper)} ×${(c.qty * c.conv.ratio).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}` : '';
-      const prob = withProb && c.prob != null ? ` ${c.prob}%` : '';
-      return `${esc(c.name)} ×${c.qty.toLocaleString('ko-KR')}${conv}${prob}`;
-    }
-
-    function scRenderDetail(it) {
-      const d = sc.data;
-      const all = d.choices.filter(c => c.shop === it.name);
-      const available = new Set(it.evals.map(e => e.name));
-      const locked = all.filter(c => !available.has(c.name));
-      const effOf = perUnit => it.coin ? perUnit * it.qty / it.coin : 0;
-
-      const rows = [...it.evals, ...locked].map(c => {
-        const e = available.has(c.name) ? c : null;
-        if (!e) {
-          return `<div class="py-2 border-t border-gray-800 text-xs text-gray-600 flex items-center gap-2">${typeBadge(c.type)}<span class="line-through">${esc(c.name)}</span><span>${c.comps.some(x => d.upperSet.has(x.name)) && sc.level < UPPER_TIER_LEVEL ? UPPER_TIER_LEVEL + ' 이상 전용' : '이 레벨에선 필요 없음'}</span></div>`;
-        }
-        const isBest = e === it.best;
-        const extra = [
-          e.cost !== 1 ? `${e.cost}개 소모` : '',
-          e.gold ? `+${e.gold.toLocaleString('ko-KR')}골드` : '',
-          e.limit, e.note
-        ].filter(Boolean).map(esc).join(' · ');
-        const extraHtml = extra ? `<div class="mt-0.5 text-[11px] text-gray-500">${extra}</div>` : '';
-
-        if (e.type === '선택') {
-          // 하나를 골라 받는 상자라 재료마다 한 줄씩, 각자의 효율로 비교해서 보여준다
-          const needed = e.comps.filter(x => !scUnneeded(x)).sort((x, y) => y.total - x.total);
-          const unneeded = e.comps.filter(scUnneeded);
-          const compRows = [
-            ...needed.map(x => {
-              const picked = x === e.pick;
-              return `
-              <div class="flex items-center gap-2 py-1 text-xs">
-                <span class="min-w-0 truncate ${picked ? 'text-yellow-300' : 'text-gray-300'}">${scCompText(x)}</span>
-                <span class="shrink-0 text-gray-600 tnum">${fmtGold(x.total)}G</span>
-                ${picked && isBest ? BEST_TAG : ''}
-                <span class="ml-auto shrink-0 tnum ${picked && isBest ? 'text-yellow-400 font-bold' : 'text-gray-400'}">${fmtEff(effOf((x.total - e.gold) / e.cost))}</span>
-              </div>`;
-            }),
-            ...unneeded.map(x => `
-              <div class="flex items-center gap-2 py-1 text-xs text-gray-600">
-                <span class="min-w-0 truncate line-through">${scCompText(x)}</span>
-                <span class="ml-auto shrink-0">${x.maxLv} 이상 불필요</span>
-              </div>`)
-          ].join('');
-          // 상점 품목 자체가 이 선택 상자 하나뿐이면(T4 선택 상자) 같은 이름의 머리줄은 생략한다
-          const header = all.length > 1
-            ? `<div class="flex items-center gap-2">${typeBadge(e.type)}<span class="text-sm ${isBest ? 'text-white font-semibold' : 'text-gray-300'} min-w-0 truncate">${esc(e.name)}</span></div>`
-            : '';
-          return `
-          <div class="py-2 border-t border-gray-800">
-            ${header}
-            <div class="${header ? 'mt-1 pl-3 border-l border-gray-800' : ''}">${compRows}</div>
-            ${extraHtml}
-          </div>`;
-        }
-
-        const comps = e.comps.map(x =>
-          `<span class="text-gray-400">${scCompText(x, e.type === '랜덤')} <span class="text-gray-600">(${fmtGold(x.total)}G)</span></span>`
-        ).join('<span class="text-gray-700"> · </span>');
-        return `
-          <div class="py-2 border-t border-gray-800">
-            <div class="flex items-center gap-2">
-              ${typeBadge(e.type)}
-              <span class="text-sm ${isBest ? 'text-white font-semibold' : 'text-gray-300'} min-w-0 truncate">${esc(e.name)}</span>
-              ${isBest ? BEST_TAG : ''}
-              <span class="ml-auto shrink-0 text-sm tnum ${isBest ? 'text-yellow-400 font-bold' : 'text-gray-400'}">${fmtEff(effOf(e.perUnit))}</span>
-            </div>
-            <div class="mt-1 text-[11px] leading-relaxed">${comps}</div>
-            ${extraHtml}
-          </div>`;
-      }).join('');
-      return `<div class="px-3 sm:px-4 pb-2 ml-0 sm:ml-9 bg-black/10">${rows || '<div class="py-2 text-xs text-gray-500 border-t border-gray-800">등록된 교환 선택지가 없습니다.</div>'}</div>`;
-    }
-
-    function scRenderRaids() {
-      const raids = sc.data.raids;
-      document.getElementById('scRaids').innerHTML = raids.map(r =>
-        `<div class="flex justify-between py-0.5 border-b border-gray-800/60"><span class="text-gray-400">${esc(r.name)}</span><span class="text-gray-300 tnum">${r.coin.toLocaleString('ko-KR')}</span></div>`
-      ).join('');
-    }
-
-    function scSyncControls() {
-      document.getElementById('scLevel').value = sc.level;
-      document.querySelectorAll('#scBasis [data-basis]').forEach(b => {
-        const on = b.dataset.basis === sc.basis;
-        b.className = `px-2.5 py-1 rounded font-semibold transition ${on ? 'bg-gray-800 text-white' : 'text-gray-500 hover:text-gray-300'}`;
+      document.querySelectorAll('[data-basis]').forEach(b => {
+        const active = b.dataset.basis === basis;
+        b.classList.toggle('text-yellow-400', active);
+        b.classList.toggle('bg-gray-800', active);
+        b.setAttribute('aria-pressed', String(active));
       });
+      const eligible = Number(level.value) >= 1700;
+      const field = basis === 'min' ? '최저가' : '전일 평균가';
+      const results = shop.map((item, i) => estimate(item, eligible ? counts[i] : 0, prices, field));
+      const cost = results.reduce((sum, r) => sum + r.coins, 0);
+      const value = results.some(r => r.value == null) ? null : results.reduce((sum, r) => sum + r.value, 0);
+      const gold = n => n == null ? '시세 미확인' : fmtGold(n) + ' G';
+      list.innerHTML = `<div class="card-bg rounded-xl p-4 flex flex-wrap gap-4 text-sm">
+        <strong class="text-yellow-400">${eligible ? '필요 코인 ' + fmtGold(cost) : '아이템 레벨 1700부터 구매 가능'}</strong>
+        <span>재료 가치 ${gold(value)}</span></div>` + shop.map((item, i) => {
+        const r = results[i];
+        return `<div class="card-bg rounded-xl p-4 flex flex-wrap gap-3 items-center text-sm">
+          <div class="mr-auto"><strong class="text-white">${item.name}</strong>
+          <div class="text-xs text-gray-400 mt-1">회당 ${item.qty}개 · ${item.coin}코인 · 주 ${item.limit}회</div></div>
+          <label>구매 <select data-count="${i}" aria-label="${item.name} 구매 횟수" class="bg-gray-900 rounded p-2 border border-gray-700" ${eligible ? '' : 'disabled'}>
+          ${Array.from({length:item.limit + 1}, (_, n) => `<option value="${n}" ${n === (eligible ? counts[i] : 0) ? 'selected' : ''}>${n}회</option>`).join('')}</select></label>
+          <span class="w-14 text-right">${r.qty}개</span><span class="w-24 text-right text-yellow-400">${fmtGold(r.coins)}코인</span>
+          <span class="w-24 text-right">${gold(r.value)}</span></div>`;
+      }).join('');
+      document.getElementById('scRaids').innerHTML = raids.map(([name, coin]) =>
+        `<div>${name} · ${fmtGold(coin)}개${eligible ? ' · 구매 후 ' + fmtGold(coin - cost) + '개' : ''}</div>`).join('');
     }
 
-    document.querySelectorAll('[data-level-step]').forEach(b => b.addEventListener('click', () => {
-      // 항상 10의 배수로 맞춘다: 1729.5 → +10 = 1730, -10 = 1720
-      const up = Number(b.dataset.levelStep) > 0;
-      sc.level = Math.max(0, up ? Math.floor(sc.level / 10) * 10 + 10 : Math.ceil(sc.level / 10) * 10 - 10);
-      store.set('sc.level', String(sc.level));
-      document.getElementById('scLevel').value = sc.level;
-      scRender();
-    }));
-    document.getElementById('scLevel').addEventListener('input', e => {
-      const v = num(e.target.value);
-      if (v == null || isNaN(v)) return;
-      sc.level = v;
-      store.set('sc.level', String(v));
-      scRender();
-    });
-    document.getElementById('scBasis').addEventListener('click', e => {
-      const b = e.target.closest('[data-basis]');
-      if (!b) return;
-      sc.basis = b.dataset.basis;
-      store.set('sc.basis', sc.basis);
-      scSyncControls();
-      scRender();
-    });
-    document.getElementById('scRefresh').addEventListener('click', scLoad);
-    function scToggleOpen(name) {
-      sc.open.has(name) ? sc.open.delete(name) : sc.open.add(name);
-      scRender();
-    }
-    document.getElementById('scList').addEventListener('click', e => {
-      const skipBtn = e.target.closest('[data-sc-skip]');
-      if (skipBtn) {
-        const name = skipBtn.dataset.scSkip;
-        sc.skip.has(name) ? sc.skip.delete(name) : sc.skip.add(name);
-        store.set('sc.skip', JSON.stringify([...sc.skip]));
+    async function scLoad() {
+      refresh.disabled = true;
+      status.className = 'text-xs text-gray-400 mb-3';
+      status.textContent = '거래소 시세를 불러오는 중…';
+      try {
+        const [rows, config, goods, rewards] = await Promise.all(
+          ['Market_Prices','Config','SingleCoin_Shop','SingleCoin_Raids'].map(name=>loadSheet(name).catch(()=>[])));
+        shop.forEach((item,i)=>{
+          const row = goods.find(r=>str(r['품목명'])===item.name);
+          if (!row) return;
+          const [qty,limit,coin] = ['1회 수량','구매 제한','필요 코인'].map(k=>num(row[k]));
+          if (![qty,limit,coin].every(n=>Number.isSafeInteger(n)&&n>0) || limit>500) return;
+          counts[i] = counts[i]===item.limit ? limit : Math.min(limit,counts[i]);
+          Object.assign(item,{qty,limit,coin});
+        });
+        raids.forEach(entry=>{
+          const row = rewards.find(r=>str(r['레이드'])===entry[0] || (entry[0]==='벨가르딘' && str(r['레이드'])==='벨가'));
+          if (row && num(row['싱글코인'])>0) entry[1]=num(row['싱글코인']);
+        });
+        if(!rows.length) throw Error('시세 없음');
+        prices = rows;
+        const updated = config.find(r => r['키'] === '시세_최종갱신');
+        document.getElementById('scUpdated').textContent = updated?.['값'] || '';
+        status.textContent = shop.every(item => rows.some(r => str(r['품목명']) === item.name))
+          ? '' : '조회되지 않은 재료는 시세 미확인으로 표시해요.';
+      } catch {
+        status.textContent = '시세 갱신에 실패했어요. 구매 수량과 코인은 계속 계산할 수 있어요.';
+      } finally {
+        refresh.disabled = false;
         scRender();
-        return;
       }
-      const row = e.target.closest('[data-sc-item]');
-      if (row) scToggleOpen(row.dataset.scItem);
-    });
-    document.getElementById('scList').addEventListener('keydown', e => {
-      if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-sc-item]')) {
-        e.preventDefault();
-        scToggleOpen(e.target.dataset.scItem);
-      }
-    });
+    }
 
+    list.addEventListener('change', e => {
+      if (!e.target.matches('[data-count]')) return;
+      const i = Number(e.target.dataset.count);
+      counts[i] = Number(e.target.value);
+      scRender();
+      list.querySelectorAll('select')[i].focus();
+    });
+    level.addEventListener('input', () => {
+      if (level.value) store.set('sc.level', level.value);
+      scRender();
+    });
+    document.querySelectorAll('[data-level-step]').forEach(b => b.onclick = () => {
+      level.value = Math.max(0, Number(level.value) + Number(b.dataset.levelStep)).toFixed(2);
+      level.dispatchEvent(new Event('input'));
+    });
+    document.querySelectorAll('[data-basis]').forEach(b => b.onclick = () => {
+      basis = b.dataset.basis;
+      store.set('sc.basis', basis);
+      scRender();
+    });
+    refresh.onclick = scLoad;
     switchTab(new URLSearchParams(location.search).get('tab'));
-    scSyncControls();
+    scRender();
     scLoad();
     window.addEventListener('load', () => { if (window.lucide) lucide.createIcons(); });
   </script>

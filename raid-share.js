@@ -235,12 +235,12 @@
   }
 
   // ─── 입장 창 ─────────────────────────────────────────────
-  // 골드 남음: "(엔드 콘텐츠 골드 보상 3회 남음)", 다 받음: "엔드 콘텐츠 골드 보상 횟수 모두 소진".
+  // 골드 남음: "(엔드 콘텐츠 골드 보상 2회 남음)", 다 받음: "엔드 콘텐츠 골드 보상 횟수 모두 소진".
   // 레이드 줄: "4막 : 파멸의 성채 - [싱글 모드]", "죽음의 계율자, 벨가르딘 - [나이트메어]".
   function parseDialog(text) {
     const compact = text.replace(/\s/g, '');
     const exhausted = compact.includes('모두소진');
-    const lm = compact.match(/골드보상([0-3])회남/);
+    const lm = compact.match(/골드보상([0-2])회남/);
     const rm = text.match(/^(.*\S)\s*-\s*\[([^\]]+)\]/m);
     // 이름 앞에 배경 글자가 섞여 읽히는 경우("}드 빈      죽음의 계율자, …")가 있어 큰 공백 뒤 마지막 덩어리만 쓴다.
     const raidName = rm ? rm[1].split(/\s{3,}/).pop().replace(/^[^0-9A-Za-z가-힣]+/, '').trim() : '';
@@ -435,7 +435,13 @@
     const region = gameRegion(f, RAID_BUTTON_REGION);
     const text = await readRegion(f, region);
     if (endWatch !== w) return;
-    const exit = hasExitText(text);
+    let exit = hasExitText(text);
+    // 나가기 버튼이 가려지면 실제 결과 패널의 두 문구를 함께 확인한다.
+    if (!exit && w.inRaid && !hasRaidProgressButton(text) && w.rearm == null) {
+      const result = await readRegion(f, gameRegion(f,{x:.817,y:.045,w:.177,h:.105}));
+      if (endWatch !== w) return;
+      exit = /던전종료/.test(result.replace(/\s/g,'')) && /최종보상/.test(result.replace(/\s/g,''));
+    }
     if (recOn() && ((!w.exitReads && exit && w.rearm == null) || !w.lastSampleAt || Date.now() - w.lastSampleAt >= 60000)) {
       w.lastSampleAt = Date.now();
       rec('end-button', { famKey: w.famKey, titleKey, text, exit, region, img: shot(f, region, 300) });
@@ -476,7 +482,7 @@
     if (isRaidCheckLocked(charName, famKey) || scheduledPendingRow(charName, famKey)) return false;
     if (inProgressTargets().some(t => t.famKey === famKey && t.slots.some(s => s.name === charName))) return false;
     const c = characterPoolData.find(x => x.name === charName);
-    return !!(c && c.level >= getRaidMinLevel(famKey));
+    return !!c && !!gateColumns[famKey];
   }
 
   // 일정표 밖: 캐릭터 현황 개별 완료로 체크(캐릭터 현황에서 직접 누를 때와 같은 저장).
@@ -646,8 +652,17 @@
   function judgeGold(charName, famKey, diffKey, left) {
     const c = characterPoolData.find(x => x.name === charName);
     if (!c) return { verdict: 'unsure', reason: '캐릭터 정보 없음' };
-    if (!goldEligibleCharNames.has(charName)) return { verdict: 'skip', reason: '골드 대상 캐릭터(계정 상위 6) 아님', why: '골드 대상 캐릭터(계정 레벨 상위 6)가 아닙니다' };
-    const cur = raidEntry(famKey, diffKey, c.level);
+    if (!familyRows(famKey).length) return {verdict:'none',reason:'골드 보상 대상 아님'};
+    if (!diffKey || !familyRows(famKey).some(r => normalizeDiff(r.diff) === diffKey))
+      return {verdict:'unsure', why:'입장 난이도를 확인해 주세요',reason:'난이도 미확인'};
+    if (['paid','skip'].includes(payoutState(charName,famKey)))
+      return {verdict:'none',reason:'이번 주 골드 선택 기록 있음'};
+    if (!combatPower(charName)) return {verdict:'unsure',reason:'전투력 미확인',why:'전투력 미확인'};
+    const plan = scheduledPendingRow(charName,famKey);
+    const variants=familyRows(famKey,charName).filter(r=>normalizeDiff(r.diff)===diffKey);
+    const cur=variants.find(r=>r.mode===plan?.mode) || variants[0];
+    if (!plan && variants.some(r=>r.trade!==cur.trade))
+      return {verdict:'unsure',why:'동료·파티 보상이 달라요. 모드를 확인해 주세요.',reason:'모드 미확인'};
     const curPayout = cur ? cur.payout : 0;
     // 다른 레이드: 일정표에 편성(미완료)돼 있으면 그 블록의 실제 난이도, 아니면 갈 수 있는 난이도 후보
     // (최고 난이도 + 난이도 3개짜리 레이드는 최상위를 갈 수 있을 때 2번째 난이도까지)로 본다.
@@ -656,13 +671,14 @@
     RAID_DEFINITIONS.forEach(def => {
       if (def.key === famKey) return;
       const s = scheduledPendingRow(charName, def.key);
-      const opts = s ? [s] : candidateDiffs(def.key, c.level);
+      if (s && s.power > combatPower(charName)) return;
+      const opts = s ? [s] : candidateDiffs(def.key, combatPower(c.name),charName);
       if (!opts.length || opts[0].payout <= curPayout) return;
       const alt = opts[1] && opts[1].payout <= curPayout ? opts[1] : null;
       higher.push({ ...opts[0], scheduled: !!s, alt });
     });
     // 선택 구간 짝(예: 1750+ 성당 3단 귀속 ↔ 종막 하드 유통)은 귀속을 어떻게 보느냐에 따라 갈리므로 확정하지 않는다.
-    const tiers = getGoldTierMapForLevel(c.level);
+    const tiers = computeGoldTiers(charName);
     const isMaybePair = key => tiers[famKey] === 'MAYBE' && tiers[key] === 'MAYBE';
     if (left == null) return { verdict: 'unsure', reason: '남은 골드 횟수를 못 읽음', why: '남은 골드 횟수를 읽지 못했습니다' };
     if (left === 0) return { verdict: 'none', reason: '골드 횟수 소진' };
@@ -704,30 +720,22 @@
   }
 
   // ─── 레이드 금액 도우미 (Raid_Info) ─────────────────────────
-  function rowEntry(r) {
-    return { key: getRaidFamilyKey(r.name), diff: (r.diff || '').trim(), level: parseGoldNum(r.level),
-      payout: parseGoldNum(r.goldTotal), trade: parseGoldNum(r.goldTrade), bound: parseGoldNum(r.goldBound) };
+  function rowEntry(r,charName) {
+    const c=characterPoolData.find(x=>x.name===charName);
+    const payout=parseGoldNum(r.goldTotal);
+    const trade=c && goldAccount(c).boundOnly ? 0 : parseGoldNum(r.goldTrade);
+    return {power:r.power,key:getRaidFamilyKey(r.name),mode:r.mode,diff:r.diff.trim(),payout,trade,bound:payout-trade};
   }
-  function familyRows(key) {
-    return raidInfoData.filter(r => getRaidFamilyKey(r.name) === key).map(rowEntry).sort((a, b) => (a.level - b.level) || (a.payout - b.payout));
+  function familyRows(key,charName) {
+    return raidInfoData.filter(r=>getRaidFamilyKey(r.name)===key).map(r=>rowEntry(r,charName));
   }
-  // 그 레벨에서 고려할 난이도(비싼 순): 갈 수 있는 최고 난이도, 그리고 난이도가 3개인 레이드는 최상위 난이도를
-  // 갈 수 있을 때 2번째 난이도까지(빡세서 한 단계 낮춰 가는 경우 - 2026-11-15 사용자 규칙).
-  function candidateDiffs(key, level) {
-    const rows = familyRows(key);
-    const ok = rows.filter(r => level >= r.level);
-    if (!ok.length) return [];
-    const top = ok[ok.length - 1];
-    if (rows.length >= 3 && top === rows[rows.length - 1] && ok.length >= 2) return [top, ok[ok.length - 2]];
-    return [top];
-  }
-  // 입장한 레이드+난이도. 난이도를 못 읽었으면 그 레벨 최고 난이도로 본다.
-  function raidEntry(key, diffKey, level) {
-    return familyRows(key).find(r => normalizeDiff(r.diff) === diffKey) || candidateDiffs(key, level)[0] || null;
+  function candidateDiffs(key,power,charName) {
+    const rows=familyRows(key,charName).filter(r=>power>=r.power).sort((a,b)=>b.payout-a.payout||b.trade-a.trade);
+    return rows.filter((r,i)=>rows.findIndex(x=>x.diff===r.diff)===i).slice(0,2);
   }
   function man(v) { return `${(v / 10000).toFixed(1).replace(/\.0$/, '')}만`; }
   function diffName(e) { return e.diff.replace('나이트메어', '나메').replace('단계', '단'); }
-  function raidLabelOf(e) { return `${RAID_SHORT_NAME[e.key] || e.key} ${diffName(e)}`; }
+  function raidLabelOf(e) { return `${RAID_SHORT_NAME[e.key] || e.key} ${e.mode} ${diffName(e)}`; }
   function raidLineOf(e) {
     const kind = e.bound > 0 ? (e.trade > 0 ? '유통+귀속' : '귀속') : '유통';
     return `${raidLabelOf(e)} ${man(e.payout)} (${kind})`;
@@ -735,7 +743,7 @@
 
   function isDoneThisWeek(charName, key) {
     const st = getCharRaidStatus(charName, key);
-    return st === 'V' || st === 'W';
+    return st === 'V' || st === 'W' || ['paid','skip'].includes(payoutState(charName,key));
   }
 
   // 일정표에 이 캐릭터가 편성돼 있고 아직 완료 안 된 그 계열 블록의 레이드+난이도(여럿이면 비싼 것). 없으면 null.
@@ -745,7 +753,8 @@
       if (i.charName !== charName || getRaidFamilyKey(i.raidTitle) !== key) return;
       const s = getRaidStatusFor(i.sheetId, i.blockIndex, i.rawRaidTitle);
       if (s && s.status === '완료') return;
-      const row = familyRows(key).find(r => normalizeDiff(r.diff) === normalizeDiff(i.raidTitle));
+      const match = getBlockRaidRow(i.raidTitle);
+      const row = match ? rowEntry(match,charName) : null;
       if (row && (!best || row.payout > best.payout)) best = row;
     });
     return best;
@@ -770,7 +779,7 @@
 
   // 1760×990 게임 화면의 참가자 탭과 하단 카드. 번호, 직업과 아이템 레벨은 OCR에서 제외한다.
   const LOBBY_LIST = Array.from({ length: 8 }, (_, i) => ({
-    x: 1254 + Math.floor(i / 4) * 275, y: 303 + (i % 4) * 27.5, w: 184, h: 20
+    x: 1250 + (i % 2) * 270, y: 324 + Math.floor((i % 4) / 2) * 58 + Math.floor(i / 4) * 157, w: 183, h: 22
   }));
   const LOBBY_CARDS = Array.from({ length: 8 }, (_, i) => ({
     x: 84 + i * 131, y: 768 + (i % 2) * 53, w: 134, h: 17
@@ -900,7 +909,7 @@
       const name = (label ? label[2] : title[1]).trim();
       if (!/[가-힣]{2}/.test(name.replace(/\s/g, ''))) continue;
       // 새 레이드는 게임 이름 목록에 추가되기 전에도 모집창의 난이도와 레이드명 형식으로 확인한다.
-      if (gameRaidKey(name) || label && /노말|하드|나이트|나메|싱글|\d단계/.test(label[1].replace(/\s/g, ''))) return name;
+      if (gameRaidKey(name) || label && /노말|하드|마스터|나이트|나메|싱글|\d단계/.test(label[1].replace(/\s/g, ''))) return name;
     }
     return null;
   }
@@ -1085,7 +1094,9 @@
     if (!target) return;
     const capacity = getBlockCapacity(target.block);
     if (capacity !== 4 && capacity !== 8) return;
-    const parties = INRAID_PARTIES.slice(0, capacity / 4);
+    const parties = capacity === 4
+      ? [{side:'left',region:{x:28/1760,y:331/990,w:164/1760,h:94/990}}]
+      : INRAID_PARTIES.slice();
     const rows = parties.map(() => Array.from({ length: 4 }, () => ({
       names: new Set(), reads: 0, texts: new Map()
     })));
@@ -1440,21 +1451,15 @@
     return null;
   }
 
-  // 본인 확인은 ESC 우측 상단 이름만 읽는다. 주간 완료 목록은 [ESC 읽기]에서 별도로 동기화한다.
+  // 개편된 ESC는 이름과 콘텐츠 현황이 서로 반대편에 있다.
+  async function escName(f) {
+    const text = await readRegion(f, gameRegion(f,{x:.071,y:.781,w:.162,h:.032}));
+    return text.replace(/\s/g,'');
+  }
   async function scanCharacterEsc(f, watch) {
-    const { data, scale } = await readFull(f);
-    if (endWatch !== watch || watch.charName) return;
-    const lines = (data && data.lines) || [];
-    const menu = findPhrase(lines, /게임\s*메뉴/, '게임메뉴');
-    const overview = findPhrase(lines, /전체\s*현황\s*보기/, '전체현황');
-    if (!menu || !overview || overview.x0 <= menu.x1 || overview.y0 <= menu.y1) return;
-    const bw = (overview.x1 - overview.x0) / scale;
-    const bh = (overview.y1 - overview.y0) / scale;
-    const x = Math.max(0, overview.x0 / scale - 1.1 * bw);
-    const y = Math.max(0, overview.y0 / scale - 3 * bh);
-    const right = Math.min(f.width, overview.x1 / scale + 1.4 * bw);
-    const bottom = overview.y0 / scale - 0.3 * bh;
-    const text = await readRegion(f, { x: x / f.width, y: y / f.height, w: (right - x) / f.width, h: (bottom - y) / f.height });
+    const menu = await readRegion(f,gameRegion(f,{x:.43,y:.075,w:.14,h:.055}));
+    if (!/게임\s*메뉴/.test(menu)) return;
+    const text = await escName(f);
     if (endWatch !== watch || watch.charName || watch.user !== selectedUser || Date.now() >= watch.escUntil) return;
     const recognized = text.split('\n').map(line => line.replace(/\s/g, ''));
     const matches = ownCharacterNames().filter(name => recognized.includes(name));
@@ -1467,39 +1472,30 @@
   async function scanEsc(f) {
     const full = await readFull(f);
     const fullLines = full.data.lines || [];
-    const eb = findPhrase(fullLines, /엔드\s*콘텐츠/, '엔드콘텐츠');
-    const ab = !eb && findPhrase(fullLines, /전체\s*현황/, '전체현황');
-    const b = eb || ab;
-    if (!b) return;
-    const bx0 = b.x0 / full.scale, bw = (b.x1 - b.x0) / full.scale;
-    const by0 = b.y0 / full.scale, bh = (b.y1 - b.y0) / full.scale;
-    // 패널 x 1270~1605, 캐릭터명 y ~306, 마지막 레이드 줄 y ~640(1758x1015, 1756x1017 실측).
-    //  "엔드콘텐츠" x 1308~1372·높이 11 → 폭(bw) 기준 왼쪽 -0.6·폭 5.4, 높이(bh) 기준 위 11줄·전체 36줄.
-    //  "전체현황" x 1414~1464·y 331~343 → 왼쪽 -2.9·폭 6.8, 위 3줄·전체 32줄.
-    const g = eb ? { l: 0.6, w: 5.4, u: 11, h: 36 } : { l: 2.9, w: 6.8, u: 3, h: 32 };
-    const rx = Math.max(0, bx0 - bw * g.l), ry = Math.max(0, by0 - bh * g.u);
-    const rw = Math.min(f.width - rx, bw * g.w), rh = Math.min(f.height - ry, bh * g.h);
-    const panel = await readRegion(f, { x: rx / f.width, y: ry / f.height, w: rw / f.width, h: rh / f.height }, true);
-    const lines = panel.data.lines || [];
-    const done = [], open = [];
-    lines.forEach(l => {
-      const isDone = /참여\s*완료/.test(l.text), isOpen = /참여\s*가능/.test(l.text);
-      if (!isDone && !isOpen) return;
+    if (!fullLines.some(l=>/게임\s*메뉴/.test(l.text))) return;
+    const name = await escName(f);
+    const me = characterPoolData.find(c=>c.name===name && ownCharacterNames().includes(name));
+    if (!me || !escRequest) return;
+    const panel = await readRegion(f,gameRegion(f,{x:.8,y:.235,w:.174,h:.45}),true);
+    if (!escRequest || !ownCharacterNames().includes(name)) return;
+    const done = [];
+    // 첫 번째 초록 체크만 완료 표시다. 우측 골드 아이콘이나 빈 칸은 해제 근거로 쓰지 않는다.
+    for (const l of panel.data?.lines || []) {
       const key = gameRaidKey(l.text);
-      if (!key) return;
-      const list = isDone ? done : open;
-      if (!list.includes(key)) list.push(key);
-    });
-    const openOnly = open.filter(k => !done.includes(k));
-    // 메뉴 위쪽 캐릭터 이름 - 본인 캐릭터 중 긴 이름 우선("은지"가 "악마같은지" 안에 걸리지 않게).
-    const fullText = panel.text + '\n' + fullLines.map(l => l.text).join('\n');
-    const me = characterPoolData
-      .filter(c => (c.user || '').startsWith(selectedUser || '\u0000') && fullText.includes(c.name))
-      .sort((a, b) => b.name.length - a.name.length)[0];
-    if (!me) return; // 아직 메뉴가 덜 보였거나 본인 캐릭터가 아님 - 시간 끝날 때까지 다시 본다
+      if (!key || !l.bbox || done.includes(key)) continue;
+      const y = Math.round(panel.sy+(l.bbox.y0+l.bbox.y1)/2/panel.scale);
+      const x = Math.round(.923*f.width), w = Math.round(.019*f.width), h = Math.round(.022*f.height);
+      const px = f.getContext('2d').getImageData(x,y-Math.floor(h/2),w,h).data;
+      let green=0;
+      for(let i=0;i<px.length;i+=4) if(px[i+1]>150 && px[i+1]-px[i]>42 && px[i+1]-px[i+2]>80) green++;
+      if(green>w*h*.055) done.push(key);
+    }
+    if(done.length && !await customConfirm(name+' · '+done.map(raidShort).join(', ')+' 완료를 반영할까요?', 'ESC 인식 확인')) {
+      escRequest=null; return;
+    }
     escRequest = null;
     const charName = me.name;
-    if (recOn()) rec('esc', { charName, done, open: openOnly, img: shot(f, FULL_REGION, 1200) });
+    if (recOn()) rec('esc', { charName, done, open: [], img: shot(f, FULL_REGION, 1200) });
     const short = k => RAID_SHORT_NAME[k] || k;
     const changed = [], locked = [];
     for (const key of done) {
@@ -1507,13 +1503,7 @@
       if (isRaidCheckLocked(charName, key)) { locked.push(short(key)); continue; }
       if (await setManualClear(charName, key, true)) changed.push(`${short(key)} 체크`);
     }
-    for (const key of openOnly) {
-      if (getCharRaidStatus(charName, key) !== 'W') continue;
-      if (await setManualClear(charName, key, false)) changed.push(`${short(key)} 해제`);
-    }
-    const seen = done.length || openOnly.length
-      ? `참여 완료 ${done.map(short).join(', ') || '없음'} / 참여 가능 ${openOnly.map(short).join(', ') || '없음'}`
-      : '레이드 목록 없음(게임 메뉴 목록에 레이드를 넣어 두면 읽을 수 있음)';
+    const seen = done.length ? '참여 완료 '+done.map(short).join(', ') : '완료 체크를 확인하지 못했습니다';
     log(`ESC 읽음: ${charName} - ${seen}${changed.length ? ' → ' + changed.join(', ') : ''}${locked.length ? ` (일정표 편성이라 그대로: ${locked.join(', ')})` : ''}`);
     setStatus(`ESC 확인: ${charName} - ${changed.length ? changed.join(', ') : '바꿀 것 없음'}`);
     notify('info');
