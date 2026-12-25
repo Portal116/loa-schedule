@@ -150,15 +150,21 @@
     } else if (dialog && dialogOpen) {
       if (dialog.famKey && (!rosterEntry || !endWatch || endWatch.entry !== rosterEntry || rosterEntry.famKey !== dialog.famKey)) await onEntryDialog(dialog, f);
       if (dialog.famKey && dialog.famKey === rosterEntry?.famKey) {
-        if (!rosterEntry.capacity && dialog.capacity) rosterEntry.capacity = dialog.capacity;
+        let updated = false;
+        if (!rosterEntry.capacity && dialog.capacity) { rosterEntry.capacity = dialog.capacity; updated = true; }
+        if (rosterEntry.left == null && dialog.left != null) { rosterEntry.left = dialog.left; updated = true; }
         if (!rosterEntry.diffKey && dialog.diffKey) {
           rosterEntry.diffKey = dialog.diffKey;
           rosterEntry.diffText = dialog.diffText;
           if (endWatch?.entry === rosterEntry) {
             endWatch.diffKey = dialog.diffKey;
-            if (endWatch.charName) judgeEntryGold(rosterEntry, endWatch.charName);
+            updated = true;
           }
           log('다음 입장 프레임에서 난이도 확인: ' + dialog.diffText);
+        }
+        if (updated && endWatch?.entry === rosterEntry && endWatch.charName) {
+          closeGoldAlert(); goldWatch = null;
+          judgeEntryGold(rosterEntry,endWatch.charName);
         }
       }
     }
@@ -342,7 +348,7 @@
     if (d.left === 0) { setStatus(`${raidLabel} - 골드 횟수 소진`); entryBeep(d, charName); return; }
     if (!d.famKey) { setStatus(`${raidLabel} - 골드 판단 대상 레이드 아님`); return; }
     if (!charName) { setStatus(`${raidLabel} - 내 캐릭터를 못 찾음(상단 강조에서 본인 선택)`); return; }
-    const j = judgeGold(charName, d.famKey, d.diffKey, d.left);
+    const j = judgeGold(charName, d.famKey, d.diffKey, d.left, d.capacity);
     if (j.verdict === 'take') entryBeep(d, charName);
     const head = `${charName} · ${raidLabel}`;
     if (j.verdict === 'skip') {
@@ -352,7 +358,7 @@
       setStatus(`? ${head}: 골드 확인 필요 - ${j.why}`, 'warn');
       showGoldAlert('unsure', head, j.body || j.why || j.reason);
     }
-    else if (j.verdict === 'take') setStatus(`✓ ${head}: 골드 받기 - ${j.why}`);
+    else if (j.verdict === 'take') setStatus(`✓ ${head}: [골드 보상 획득] 체크 켜기 - ${j.why}`);
     else setStatus(`${head}: ${j.reason}`);
     log(`판단 ${j.verdict}: ${j.reason}`);
   }
@@ -684,19 +690,18 @@
   // 이번 레이드보다 보상 우선순위가 높은 레이드(H) 중 "이번 주에 앞으로 갈" 것의 수가 남은 횟수보다 적으면 받기.
   // H 상태: 이번 주 완료(일정완료/개별 체크) → 끝, 일정표에 편성·미완료 → 앞으로 감, 그 외 → 모름.
   // 모름이 있으면 갔다/안 갔다 양쪽으로 계산해 결과가 같을 때만 단정한다.
-  function judgeGold(charName, famKey, diffKey, left) {
+  function judgeGold(charName, famKey, diffKey, left, capacity) {
     const c = characterPoolData.find(x => x.name === charName);
     if (!c) return { verdict: 'unsure', reason: '캐릭터 정보 없음' };
     if (!familyRows(famKey).length) return {verdict:'none',reason:'골드 보상 대상 아님'};
     if (!diffKey || !familyRows(famKey).some(r => normalizeDiff(r.diff) === diffKey))
       return {verdict:'unsure', why:'입장 난이도를 확인해 주세요',reason:'난이도 미확인'};
-    if (['paid','skip'].includes(payoutState(charName,famKey)))
-      return {verdict:'none',reason:'이번 주 골드 선택 기록 있음'};
     if (!combatPower(charName)) return {verdict:'unsure',reason:'전투력 미확인',why:'전투력 미확인'};
     const plan = scheduledPendingRow(charName,famKey);
     const variants=familyRows(famKey,charName).filter(r=>normalizeDiff(r.diff)===diffKey);
-    const cur=variants.find(r=>r.mode===plan?.mode) || variants[0];
-    if (!plan && variants.some(r=>r.trade!==cur.trade))
+    const mode = [4,8].includes(capacity) ? '파티' : plan?.mode;
+    const cur=variants.find(r=>r.mode===mode) || variants[0];
+    if (!mode && variants.some(r=>r.trade!==cur.trade))
       return {verdict:'unsure',why:'동료·파티 보상이 달라요. 모드를 확인해 주세요.',reason:'모드 미확인'};
     // 편성된 모드·난이도를 우선하고, 총액이 같으면 실제 유통골드를 비교한다.
     const higher = [];
@@ -778,7 +783,7 @@
 
   function isDoneThisWeek(charName, key) {
     const st = getCharRaidStatus(charName, key);
-    return st === 'V' || st === 'W' || ['paid','skip'].includes(payoutState(charName,key));
+    return st === 'V' || st === 'W';
   }
 
   // 일정표에 이 캐릭터가 편성돼 있고 아직 완료 안 된 그 계열 블록의 레이드+난이도(여럿이면 비싼 것). 없으면 null.
@@ -1863,11 +1868,10 @@
 
   window.RaidShare = {
     start, stop, isActive, toggleLog,
-    recordGoldAction(action, payload, result) {
+    recordClearAction(action, payload, result) {
       if (!isActive() || !recOn()) return;
-      rec('gold-save', {action, version:APP_VERSION, raid:payload.rawRaidTitle || payload.raidKey || payload.field,
-        charName:payload.charName, picks:payload.goldPicks, status:result.status, cleared:result.cleared,
-        updates:result.goldUpdates, enabled:payload.enabled, skipped:payload.skipped});
+      rec('clear-save', {action, version:APP_VERSION, raid:payload.rawRaidTitle || payload.raidKey || payload.field,
+        charName:payload.charName, status:result.status, cleared:result.cleared});
     },
     testSound: kind => notify(kind === 'warn' ? 'warn' : 'info'),
     requestEsc, downloadRec,
