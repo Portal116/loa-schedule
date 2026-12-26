@@ -47,6 +47,21 @@
       background-color: #161b22;
       border: 1px solid #30363d;
     }
+    [data-difficulty="NORMAL"] { --difficulty: #9ca3af; }
+    [data-difficulty="HARD"] { --difficulty: #f87171; }
+    [data-difficulty="MASTER"] { --difficulty: #38bdf8; }
+    [data-difficulty="NM"] { --difficulty: #c084fc; }
+    .difficulty-badge { color: var(--difficulty); }
+    .pool-card [data-difficulty] { position: relative; }
+    .pool-card [data-difficulty]::after {
+      content: "";
+      position: absolute;
+      inset: -1px 0 auto;
+      height: 2px;
+      border-radius: 3px 3px 0 0;
+      background: var(--difficulty);
+      pointer-events: none;
+    }
     .supporter-row {
       background-color: rgba(46, 160, 67, 0.15) !important;
       border-left: 3px solid #3fb950;
@@ -426,6 +441,14 @@
         </button>
 
         <div id="homeworkGuideItems" class="hidden md:block space-y-2 mt-2.5 md:mt-0">
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+            <span class="w-full md:w-16 shrink-0 text-[11px] text-gray-500">추천 난이도</span>
+            <span>버튼 위 색상 띠</span>
+            <span class="difficulty-badge" data-difficulty="NORMAL">노말</span>
+            <span class="difficulty-badge" data-difficulty="HARD">하드</span>
+            <span class="difficulty-badge" data-difficulty="MASTER">마스터</span>
+            <span class="difficulty-badge" data-difficulty="NM">나이트메어</span>
+          </div>
           <div class="flex flex-wrap items-center gap-x-4 md:gap-x-5 gap-y-1.5 md:gap-y-2">
             <span class="w-full md:w-16 shrink-0 text-[11px] text-gray-500">체크 출처</span>
             <div class="flex items-center gap-1.5">
@@ -4658,8 +4681,9 @@
       return '';
     }
 
-    function renderRaidTag(label, status, charLevel, raidKey, charName, goldTier, maybeDesc, isLocked) {
-      const labelHtml = label;
+    function renderRaidTag(label, status, difficulty, raidKey, charName, goldTier, maybeDesc, isLocked) {
+      const stripe = difficulty ? ` data-difficulty="${difficultyKey(difficulty)}"` : '';
+      const labelHtml = escapeHtml(label) + (difficulty ? `<span class="sr-only"> 추천 난이도 ${escapeHtml(difficulty)}</span>` : '');
       const base = 'px-1.5 py-0.5 rounded text-[10px] font-bold select-none';
 
       const tone = goldTier === 'EARN'
@@ -4677,21 +4701,21 @@
 
       // 1) 일정표 자동 등록(V) — 실선 테두리, 웹에서 해제 불가
       if (status === 'V') {
-        return `<span class="${base} ${tone.fill} border ${tone.border} cursor-not-allowed"${tip}>${labelHtml} ✓</span>`;
+        return `<span${stripe} class="${base} ${tone.fill} border ${tone.border} cursor-not-allowed"${tip}>${labelHtml} ✓</span>`;
       }
 
       // 2) 개별 수동 완료(W) — 점선 테두리, 클릭 시 취소
       if (status === 'W') {
-        return `<span onclick="toggleManualHomework('${esc}','${raidKey}')" class="${base} ${tone.fill} border border-dashed ${tone.border} cursor-pointer hover:brightness-125 transition"${tip}>${labelHtml} ✓</span>`;
+        return `<span${stripe} onclick="toggleManualHomework('${esc}','${raidKey}')" class="${base} ${tone.fill} border border-dashed ${tone.border} cursor-pointer hover:brightness-125 transition"${tip}>${labelHtml} ✓</span>`;
       }
 
       // 4) 편성됨(완료 전) - 개별 체크를 못 쓰는 상태. 실선 테두리 + 🔗로 "이 레이드에 묶여있음"을 표시한다.
       if (isLocked) {
-        return `<span class="${base} bg-transparent border ${tone.border} ${tone.hollow} cursor-not-allowed opacity-90" title="일정표에 편성되어 있어 개별 체크를 쓸 수 없습니다 - 해당 블록을 완료 처리하면 자동으로 체크됩니다">${labelHtml} 🔗</span>`;
+        return `<span${stripe} class="${base} bg-transparent border ${tone.border} ${tone.hollow} cursor-not-allowed opacity-90" title="일정표에 편성되어 있어 개별 체크를 쓸 수 없습니다 - 해당 블록을 완료 처리하면 자동으로 체크됩니다">${labelHtml} 🔗</span>`;
       }
 
       // 5) 미완료(편성도 안 됨) — 속이 빈 상태. 골드 대상이면 색으로 남아 우선순위가 보인다.
-      return `<span onclick="toggleManualHomework('${esc}','${raidKey}')" class="${base} bg-transparent border border-dashed ${tone.border} ${tone.hollow}${help} font-medium cursor-pointer hover:brightness-125 transition"${tip}>${labelHtml}</span>`;
+      return `<span${stripe} onclick="toggleManualHomework('${esc}','${raidKey}')" class="${base} bg-transparent border border-dashed ${tone.border} ${tone.hollow}${help} font-medium cursor-pointer hover:brightness-125 transition"${tip}>${labelHtml}</span>`;
     }
 
     // W(개별수동) 상태만 웹에서 원클릭 토글 가능. V(일정완료)는 해제 불가.
@@ -5104,7 +5128,8 @@
           ? `<span class="cursor-pointer hover:brightness-125 transition" onclick="cycleCharPosition('${escQ(c.name)}')" title="클릭해서 포지션 변경 (딜러 → 서포터 → 스왑가능 순환)">${renderPosBadge(c.pos, 'px-2')}</span>`
           : renderPosBadge(c.pos, 'px-2');
 
-        const tierMap = computeGoldTiers(c.name);
+        const candidates = getGoldRaidCandidates(c.name);
+        const tierMap = computeGoldTiers(c.name, '', candidates);
 
         const maybeDesc = Object.values(tierMap).includes('MAYBE') ? getMaybePairDesc(c.name) : '';
         return `
@@ -5135,7 +5160,7 @@
               >${c.level.toLocaleString('ko-KR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
               <div class="flex items-center flex-wrap justify-end gap-1">
                 ${RAID_DEFINITIONS.map(def => renderRaidTag(
-                  def.label, getCharRaidStatus(c.name, def.key), c.level, def.key, c.name,
+                  def.label, getCharRaidStatus(c.name, def.key), candidates.find(r=>r.key===def.key)?.diff, def.key, c.name,
                   tierMap[def.key], maybeDesc, isRaidCheckLocked(c.name, def.key)
                 )).join('')}
               </div>
@@ -5147,16 +5172,19 @@
       drawIcons();
     }
 
+    function difficultyKey(diff) {
+      const key = normalizeDiff(diff);
+      return ({STAGE3:'NM', STAGE2:'HARD', STAGE1:'NORMAL'})[key] || key;
+    }
+
     function getDifficultyBadge(diff) {
-      if (diff.includes('나이트메어') || diff.includes('3단')) {
-        return `<span class="px-2 py-0.5 rounded text-xs bg-purple-950 text-purple-400 border border-purple-800 font-medium">${diff}</span>`;
-      } else if (diff.includes('마스터')) {
-        return '<span class="px-2 py-0.5 rounded text-xs bg-amber-950 text-amber-300 border border-amber-800">마스터</span>';
-      } else if (diff.includes('하드') || diff.includes('2단')) {
-        return `<span class="px-2 py-0.5 rounded text-xs bg-red-950 text-red-400 border border-red-800 font-medium">${diff}</span>`;
-      } else {
-        return `<span class="px-2 py-0.5 rounded text-xs bg-gray-800 text-gray-300 font-medium">${diff}</span>`;
-      }
+      const key = difficultyKey(diff);
+      const tone = {
+        NM:'bg-purple-950 border border-purple-800',
+        MASTER:'bg-sky-950 border border-sky-800',
+        HARD:'bg-red-950 border border-red-800'
+      }[key] || 'bg-gray-800';
+      return `<span data-difficulty="${key}" class="difficulty-badge px-2 py-0.5 rounded text-xs font-medium ${tone}">${escapeHtml(diff)}</span>`;
     }
 
     const rewardCharacter = document.getElementById('rewardCharacter');
@@ -5315,8 +5343,8 @@
       return [...best.values()].sort((a,b)=>RaidRules.compare(b,a));
     }
 
-    function computeGoldTiers(name,title='') {
-      const tiers = RaidRules.tiers(getGoldRaidCandidates(name,title));
+    function computeGoldTiers(name,title='',candidates=getGoldRaidCandidates(name,title)) {
+      const tiers = RaidRules.tiers(candidates);
       const missing = combatPower(name) ? 'NONE' : 'UNKNOWN';
       for (const {key} of RAID_DEFINITIONS) if (!tiers[key]) tiers[key] = missing;
       return tiers;
