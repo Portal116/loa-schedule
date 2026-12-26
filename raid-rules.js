@@ -72,6 +72,17 @@ const RaidRules = (() => {
   const baseUser = user => String(user||'').split('(')[0].trim();
   const power = raw => Math.max(0,Math.floor(num(raw)||0));
   const compare = (a,b) => a.payout-b.payout || a.trade-b.trade;
+  function normalizeDiff(text) {
+    const t = (text || '').toString();
+    if (t.includes('나이트메어') || t.includes('나메')) return 'NM';
+    if (t.includes('마스터')) return 'MASTER';
+    if (t.includes('하드')) return 'HARD';
+    if (t.includes('노말')) return 'NORMAL';
+    const stage = t.match(/([0-9])\s*단/);
+    if (stage) return 'STAGE' + stage[1];
+    return '';
+  }
+
   const eligible = (r,cp) => power(cp)>=r.power;
   function week(now=Date.now()) {
     const d = new Date(Number(now)+3*3600000);
@@ -97,5 +108,5 @@ const RaidRules = (() => {
     }
     return result;
   }
-  return { raids, load, reward, slots, tiers, definitions, labels, aliases, family, baseUser, power, compare, eligible, week };
+  return { raids, load, reward, slots, tiers, definitions, labels, aliases, family, baseUser, power, compare, eligible, normalizeDiff, week };
 })();

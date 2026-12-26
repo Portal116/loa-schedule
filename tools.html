@@ -75,6 +75,7 @@
     </section>
   </main>
 
+  <script src="loa-web.js?v=1"></script>
   <script>
     const SHEET_ID = '1ckhKkvx9dPR5XdGsDZhKUILwku-ubO1CijUjBSI94p0';
     const TABS = [{ id: 'singlecoin', label: '싱글코인 계산기' }];
@@ -84,11 +85,8 @@
       set(k, v) { try { localStorage.setItem('loaTools.' + k, v); } catch (e) { /* 저장 불가 환경 무시 */ } }
     };
 
-    function sheetUrl(name) {
-      return `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&headers=1&sheet=${encodeURIComponent(name)}&t=${Date.now()}`;
-    }
     async function loadSheet(name) {
-      const res = await fetch(sheetUrl(name), { cache: 'no-store' });
+      const res = await fetch(LoaWeb.sheetCsvUrl(SHEET_ID, name), { cache: 'no-store' });
       if (!res.ok) throw new Error(`${name} 시트를 불러오지 못했습니다 (${res.status})`);
       return Papa.parse(await res.text(), { header: true, skipEmptyLines: true }).data;
     }
@@ -97,7 +95,7 @@
       return s === '' ? null : Number(s);
     };
     const str = v => String(v ?? '').trim();
-    const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const esc = LoaWeb.escapeHtml;
     const fmtGold = v => Math.round(v).toLocaleString('ko-KR');
 
     /* ---------------- 탭 ---------------- */

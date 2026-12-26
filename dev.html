@@ -8,6 +8,8 @@
   <link rel="preconnect" href="https://docs.google.com" crossorigin />
   <link rel="dns-prefetch" href="https://docs.google.com" />
 
+  <script src="loa-web.js?v=1"></script>
+
   <!-- 시트 요청을 Tailwind 실행/DOMContentLoaded 전에 미리 시작한다. 아래 시트 목록은 SHEET_CONFIG와 함께 관리할 것. -->
   <script>
     window.__BOOT = (function () {
@@ -20,8 +22,7 @@
       // (안 붙이면 gviz가 값 종류가 적은 열을 보고 데이터 행 여러 개를 헤더로 오인식한다).
       const isScheduleSheetName = n => n === 'Main_8Man' || n.indexOf('Sub_Group') === 0;
       names.forEach(n => {
-        const headersParam = isScheduleSheetName(n) ? '' : '&headers=1';
-        const url = `https://docs.google.com/spreadsheets/d/${ID}/gviz/tq?tqx=out:csv&sheet=${encodeURI(n)}${headersParam}&t=${bust}`;
+        const url = LoaWeb.sheetCsvUrl(ID, n, {header: !isScheduleSheetName(n), bust});
         map[n] = fetch(url).then(r => r.text()).catch(() => null);
       });
       return { bust: bust, map: map };
@@ -1564,7 +1565,7 @@
     </div>
   </div>
 
-  <script src="raid-rules.js?schema=4"></script>
+  <script src="raid-rules.js?schema=5"></script>
   <script src="raid-ocr.js?v=1"></script>
   <script>
     const IS_DEV = true;  // 테스트(dev.html). 정식 index.html 은 false 로 되어 있다.
@@ -2244,8 +2245,7 @@
       if (text === undefined || text === null) {
         // 조 시트는 고정 헤더 없는 블록 구조라 headers=1을 붙이지 않는다(<head>의 사전 요청 주석 참고).
         const isScheduleSheet = SHEET_CONFIG.some(cfg => cfg.id === sheetName);
-        const headersParam = isScheduleSheet ? '' : '&headers=1';
-        const url = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURI(sheetName)}${headersParam}&t=${bust}`;
+        const url = LoaWeb.sheetCsvUrl(SPREADSHEET_ID, sheetName, {header: !isScheduleSheet, bust});
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
         try {
@@ -2725,11 +2725,7 @@
 
     // 사용자가 직접 입력한 텍스트(참여상태 메모 등)를 HTML 텍스트/속성값에 그대로 넣기 전에
     // 이스케이프한다 - escQ와 달리 홑따옴표뿐 아니라 태그/속성 삽입(XSS)까지 막아야 하는 곳에 쓴다.
-    function escapeHtml(str) {
-      return (str || '').replace(/[&<>"']/g, ch => ({
-        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-      })[ch]);
-    }
+    const escapeHtml = LoaWeb.escapeHtml;
 
     // 포지션이 직업만으로 자동 판정되지 않고 대시보드에서 직접 정할 수 있는 직업 목록
     // (서버(Sync.gs)의 DEFAULT_SUPPORTER_CLASSES와 같은 값 - 이 4직업만 딜러/서포터가 갈릴 수 있다).
@@ -5245,18 +5241,7 @@
       return tiers;
     }
 
-    // ─── 블록 정원 계산 ───────────────────────────────────────
-    // 난이도 표기를 Raid_Info 와 맞추기 위한 정규화 (시트는 '나메', Raid_Info 는 '나이트메어')
-    function normalizeDiff(text) {
-      const t = (text || '').toString();
-      if (t.includes('나이트메어') || t.includes('나메')) return 'NM';
-      if (t.includes('마스터')) return 'MASTER';
-      if (t.includes('하드')) return 'HARD';
-      if (t.includes('노말')) return 'NORMAL';
-      const stage = t.match(/([0-9])\s*단/);
-      if (stage) return 'STAGE' + stage[1];
-      return '';
-    }
+    const { normalizeDiff } = RaidRules;
 
     // 블록 제목으로 Raid_Info 행을 찾아 파티유형(4인/8인)을 정원으로 쓴다 - 서브조도 8인 레이드를 갈 수 있어
     // 시트 이름으로는 정원을 못 정한다(시트 최대 칸수 8이 상한).
