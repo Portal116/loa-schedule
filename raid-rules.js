@@ -57,7 +57,6 @@ const RaidRules = (() => {
       words.push([name,key],[label,key]);
       for (const word of String(extra||'').split('|').map(x=>x.trim()).filter(Boolean)) aliases.push([word,key]);
     }
-    words.sort((a,b)=>b[0].length-a[0].length);
     aliases.sort((a,b)=>b[0].length-a[0].length);
     raids.splice(0,raids.length,...entries.filter(r=>catalog.get(r.name).active));
     return true;
@@ -68,8 +67,8 @@ const RaidRules = (() => {
     seen.add(r[0]);
     return [...r,...defaults.find(d=>d[0]===r[0]).slice(1)];
   })]);
-  const family = title => words.find(([word])=>String(title||'').includes(word))?.[1] || null;
-  const baseUser = user => String(user||'').split('(')[0].trim();
+  const family = title => RaidPolicy.family(title, words);
+  const baseUser = RaidPolicy.baseUser;
   const power = raw => Math.max(0,Math.floor(num(raw)||0));
   const compare = (a,b) => a.payout-b.payout || a.trade-b.trade;
   const eligible = (r,cp) => power(cp)>=r.power;

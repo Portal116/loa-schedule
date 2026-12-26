@@ -1545,9 +1545,7 @@
           message.textContent = '같은 난이도의 진행중 레이드가 여러 개예요. 진행중 목록에서 명단을 수정하세요.';
           return;
         }
-        const users = new Set(chars.map(c=>baseAccount(c.user)));
-        if (inProgressTargets().some(t=>(!target || progressRunKey(t)!==progressRunKey(target)) &&
-          t.slots.some(slot=>users.has(baseAccount(slot.user))))) {
+        if (findRosterConflict(chars, target)) {
           message.textContent = '다른 진행중 레이드와 참여 인원이 겹쳐요.';
           return;
         }
@@ -1758,8 +1756,7 @@
     const users = chars.map(c => base(c.user));
     if (users.some(u => !u) || new Set(users).size !== users.length) { log('인원 자동 변경 안 함: 같은 유저의 캐릭터가 둘 이상이거나 유저를 모름'); setStatus('파티 인원에 같은 유저 캐릭터가 둘 이상이라 자동 변경 안 함', 'warn'); return; }
     if (chars.length > getBlockCapacity(target.block)) { log(`인원 자동 변경 안 함: 읽은 인원 ${chars.length}명이 정원보다 많음`); return; }
-    const busyElsewhere = inProgressTargets().some(t => t !== target && !(t.sheetId === target.sheetId && t.blockIndex === target.blockIndex)
-      && t.slots.some(s => users.includes(base(s.user))));
+    const busyElsewhere = findRosterConflict(chars, target);
     if (busyElsewhere) { log('인원 자동 변경 안 함: 다른 진행중 레이드에 있는 사람이 파티에 있음'); setStatus('파티 인원 중 다른 진행중 레이드에 있는 사람이 있어 자동 변경 안 함', 'warn'); return; }
 
     const result = await saveAction('setRaidActualRoster', { sheetId: target.sheetId, blockIndex: target.blockIndex, rawRaidTitle: target.rawRaidTitle, characters: chars }, {

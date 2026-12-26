@@ -17,5 +17,26 @@ const RaidCalendar = (() => {
     d.setUTCDate(d.getUTCDate()-(d.getUTCDay()+4)%7);
     return 'W'+d.toISOString().slice(0,10);
   }
-  return { normalizeDiff, week };
+  const weekdayNameToIndex = name => ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일']
+    .indexOf(String(name || '').trim());
+
+  function dateOnWeekday(anchor, weekday) {
+    if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6 || !/^\d{4}-\d{2}-\d{2}$/.test(anchor)) return '';
+    const date = new Date(anchor + 'T00:00:00Z');
+    if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== anchor) return '';
+    date.setUTCDate(date.getUTCDate() + (weekday - 3 + 7) % 7);
+    return date.toISOString().slice(0, 10);
+  }
+
+  function scheduledDate(anchor, sheetId, groupDay) {
+    if (sheetId === 'Main_8Man') return dateOnWeekday(anchor, 6);
+    if (!/^Sub_Group\d+$/.test(sheetId)) return '';
+    return dateOnWeekday(anchor, weekdayNameToIndex(groupDay));
+  }
+
+  const storedDate = value => String(value || '').match(/^\d{4}-\d{2}-\d{2}/)?.[0] || '';
+  const attendanceDate = (sheetId, actual, planned) => sheetId === 'Temp_Raid' ? '' : storedDate(actual) || planned || '';
+  const futureAnchor = (anchor, now) => /^\d{4}-\d{2}-\d{2}$/.test(anchor) && anchor > week(now).slice(1);
+
+  return { normalizeDiff, week, weekdayNameToIndex, dateOnWeekday, scheduledDate, storedDate, attendanceDate, futureAnchor };
 })();
