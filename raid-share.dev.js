@@ -85,7 +85,10 @@
     tickWorker.onmessage = onTick;
   }
 
+  let englishWorker;
   function stop(silent) {
+    englishWorker?.then(w=>w.terminate()).catch(()=>{});
+    englishWorker=null;
     if (tickWorker) tickWorker.terminate();
     tickWorker = null;
     if (stream) stream.getTracks().forEach(t => t.stop());
@@ -1166,10 +1169,14 @@
     }
     const watch = endWatch;
     const currentStream = stream;
-    const text = await readRegion(f, region);
+    let text = await readRegion(f, region);
     // 모집창의 노란 글자처럼 보이는 전투 UI나 다른 창의 글자가 이름을 바꾸지 않게 제목도 확인한다.
     const header = await readRegion(f, gameRegion(f, LOBBY_RAID_HEADER));
     if (stream !== currentStream || user !== selectedUser || watch !== endWatch || nextCharacter || watch?.manual) return;
+    if (lobbyRaidTitle(header) && !characterPoolData.some(c=>c.name===text.trim())) {
+      text=await englishName(f,region,ownCharacterNames()) || text;
+      if (stream !== currentStream || user !== selectedUser || watch !== endWatch || nextCharacter || watch?.manual) return;
+    }
     const clean = text.replace(/\s/g, '').replace(/^[^가-힣A-Za-z0-9]+|[^가-힣A-Za-z0-9]+$/g, '');
     const raidTitle = lobbyRaidTitle(header);
     const name = raidTitle ? lobbyNameFromOcr(clean, ownCharacterNames()) : null;
@@ -1367,6 +1374,32 @@
     setStatus('모집창의 레이드와 파티원 읽는 중…');
   }
 
+  // 영문 전용 닉네임이 실제로 등록된 경우에만 별도 모델을 지연 로딩한다.
+  async function englishName(f,region,names) {
+    const english=names.filter(n=>/^[a-z]+$/i.test(n));
+    if (!english.length) return '';
+    try {
+      englishWorker ||= Tesseract.createWorker('eng');
+      const worker=await englishWorker;
+      const c=invertedCanvas(f,Math.round(region.x*f.width),Math.round(region.y*f.height),
+        Math.round(region.w*f.width),Math.round(region.h*f.height),4);
+      const {data}=await worker.recognize(c);
+      const clean=data.text.replace(/\s/g,'').toLowerCase();
+      const matches=english.filter(n=>n.toLowerCase()===clean);
+      return matches.length===1 ? matches[0] : '';
+    } catch { return ''; }
+  }
+
+  function lobbySuggestions(text,pool) {
+    if(text.length<2) return [];
+    return pool.map(c=>{
+      const d=screenOcrEditDistance(c.name,text,true);
+      const partial=c.name.endsWith(text) || text.startsWith(c.name);
+      return {name:c.name,score:partial?Math.min(d,70):d};
+    }).filter(x=>x.score<=Math.min(230,text.length*75))
+      .sort((a,b)=>a.score-b.score).slice(0,3).map(x=>x.name);
+  }
+
   async function readLobbyForTempRaid(f) {
     const button = document.getElementById('raidShareReadPartyBtn');
     const currentStream = stream, user = selectedUser;
@@ -1386,11 +1419,16 @@
         return;
       }
       const names = new Set(characterPoolData.map(c=>c.name)), rows = [];
+      const listVisible=capacity===4 && hasPartyHeader(f);
       for (let i=0; i<capacity; i++) {
         const x = (capacity === 4 ? 345 : 73) + i*131;
         const region = gameRegion(f,{x:x/1760,y:(766+(i%2)*53)/990,w:132/1760,h:21/990});
         const text = (await readRegion(f,region)).replace(/[^0-9A-Za-z가-힣]/g,'');
-        rows.push({text, name:names.has(text) ? text : null});
+        // 4인 참가자 탭은 하단 카드와 같은 순서. 8인 우측 목록은 배치 확인 전까지 제외.
+        const second=listVisible && !names.has(text)
+          ? (await readRegion(f,lobbyRegion(f,LOBBY_LIST[i]))).replace(/[^0-9A-Za-z가-힣]/g,'') : '';
+        const name=names.has(text)?text:names.has(second)?second:await englishName(f,region,[...names]);
+        rows.push({text,second,name:name||null});
         if (stream !== currentStream || selectedUser !== user || !isAdminModeActive()) return;
       }
       const counts = new Map();
@@ -1415,7 +1453,7 @@
     panel.innerHTML = '<h3 class="font-bold mb-3">레이드 참여 확인</h3><div class="space-y-2"></div><p class="my-2 text-amber-400 text-xs" role="status"></p><footer class="flex justify-end gap-4"><button>취소</button><button class="text-yellow-400">확인</button></footer>';
     const fields = panel.querySelector('div'), message = panel.querySelector('p');
     function field(label) {
-      const line = document.createElement('label');
+      const line = document.createElement(label?'label':'div');
       line.className = 'grid grid-cols-2 items-center gap-2 text-sm';
       const caption = document.createElement('span');
       caption.textContent = label;
@@ -1429,19 +1467,59 @@
     difficulty.add(new Option('난이도 선택', ''));
     for (const variant of variants) difficulty.add(new Option(variant.diff, variant.diff));
     difficulty.value = variants.find(r => normalizeDiff(r.diff) === entry.diffKey)?.diff || '';
-    const pool = [...characterPoolData].sort((a,b) => a.name.localeCompare(b.name,'ko'));
+    const pool = [...characterPoolData].sort(byPower);
+    const people = [...new Set(pool.map(c=>baseAccount(c.user)))].sort((a,b)=>a.localeCompare(b,'ko'));
     const slots = rows.map((row,i) => {
-      const text = row.text;
-      const select = field((i+1)+'번 '+text);
-      select.add(new Option('참여자 선택',''));
-      select.add(new Option('외부 인원','-'));
-      for (const c of pool) select.add(new Option(c.name+' · '+c.user,c.name));
-      if (row.name) select.value = row.name;
+      const candidates=[...new Set([row.text,row.second].filter(Boolean).flatMap(t=>lobbySuggestions(t,pool)))];
+      const select=field('');
+      const line=select.parentElement, caption=line.firstElementChild;
+      line.className='grid grid-cols-2 items-center gap-1 text-sm';
+      caption.className='col-span-2 text-xs text-gray-400';
+      caption.textContent=(i+1)+'번 · '+([row.text,row.second].filter(Boolean).join(' / ')||'미인식');
+      const person=document.createElement('select');
+      person.className=select.className;
+      person.setAttribute('aria-label',(i+1)+'번 유저');
+      select.setAttribute('aria-label',(i+1)+'번 캐릭터');
+      line.insertBefore(person,select);
+      person.add(new Option('유저 선택',''));
+      person.add(new Option('외부 인원','-'));
+      for(const u of people) person.add(new Option(u,u));
+      function populate(name='') {
+        select.replaceChildren();
+        const u=person.value;
+        select.disabled=u==='-';
+        if(select.disabled) {select.add(new Option('외부 인원','-'));return;}
+        select.add(new Option(u?'캐릭터 선택':'추천 후보',''));
+        const options=u?pool.filter(c=>baseAccount(c.user)===u):candidates.map(n=>pool.find(c=>c.name===n));
+        for(const c of options) select.add(new Option(c.name+' · '+c.user,c.name));
+        select.value=name;
+      }
+      person.onchange=()=>populate();
+      function choose(name) {
+        const c=pool.find(c=>c.name===name);
+        if(c) { person.value=baseAccount(c.user); populate(name); }
+      }
+      select.onchange=()=>choose(select.value);
+      populate();
+      if(row.name) choose(row.name);
+      else if(candidates.length) {
+        const suggestions=document.createElement('div');
+        suggestions.className='col-span-2 flex flex-wrap gap-1';
+        for(const name of candidates.slice(0,3)) {
+          const chip=document.createElement('button');
+          chip.type='button';
+          chip.className='rounded bg-gray-800 px-2 py-1 text-xs text-cyan-300';
+          chip.textContent=name;
+          chip.onclick=()=>choose(name);
+          suggestions.append(chip);
+        }
+        line.append(suggestions);
+      }
       return select;
     });
     const self = lobbyCharacter() || rememberedCharacters.get(user)?.name;
     if (self) message.textContent = '확인한 본인 캐릭터 · '+self;
-    const [cancel,confirm] = panel.querySelectorAll('button');
+    const [cancel,confirm] = panel.querySelectorAll('footer button');
     cancel.onclick = () => panel.close();
     panel.onclose = () => panel.remove();
     panel.oncancel = event => { if (confirm.disabled) event.preventDefault(); };
@@ -1750,6 +1828,10 @@
     const text = await readRegion(f,region);
     const lines = text.split('\n').map(line => line.replace(/[^0-9A-Za-z가-힣]/g,'')).filter(Boolean);
     const own = ownCharacterNames();
+    if (!own.some(n=>lines.includes(n))) {
+      const english=await englishName(f,region,own);
+      if(english) lines.push(english);
+    }
     const exact = own.filter(name=>lines.includes(name));
     const corrected = exact.length ? [] : [...new Set(lines.map(line=>lobbyNameFromOcr(line,own)).filter(Boolean))];
     let name = exact.length === 1 ? exact[0] : null;
