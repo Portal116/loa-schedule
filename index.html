@@ -490,7 +490,11 @@
           <button type="button" id="poolHiddenCharsLink" onclick="openHiddenCharsModal()" class="hidden text-gray-500 hover:text-gray-300 underline decoration-dashed transition"></button>
         </span>
         <span class="flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
-          <button type="button" id="poolRefreshPerson" onclick="refreshPersonCharacters()" class="hidden rounded border border-cyan-800 px-2 py-1 text-cyan-300 disabled:opacity-50">캐릭터 일괄 갱신</button>
+          <button type="button" id="poolRefreshPerson" onclick="refreshPersonCharacters()"
+            aria-label="캐릭터 일괄 갱신" title="캐릭터 일괄 갱신"
+            class="hidden inline-flex h-8 w-8 items-center justify-center rounded border border-cyan-800 text-sm font-bold text-cyan-300 hover:bg-cyan-950/40 disabled:opacity-50">
+            <span aria-hidden="true">↻</span>
+          </button>
           <span id="poolLastSyncedLabel" class="text-[11px] text-gray-500"></span>
         </span>
       </div>
@@ -2697,8 +2701,8 @@
       const person = powerRefreshPerson();
       button.classList.toggle('hidden', !person || !raidCharsReady);
       button.disabled = !!powerRefreshProgress;
-      button.textContent = powerRefreshProgress || '캐릭터 일괄 갱신';
-      button.title = person ? person + '의 본·부계 캐릭터 목록과 전투력 갱신 · 숨긴 캐릭터 제외' : '';
+      button.setAttribute('aria-busy', String(!!powerRefreshProgress));
+      button.title = powerRefreshProgress || (person ? person + '의 캐릭터 일괄 갱신 · 숨긴 캐릭터 제외' : '캐릭터 일괄 갱신');
     }
 
     function formatPowerResult(name, result, previous) {
