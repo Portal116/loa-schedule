@@ -480,7 +480,7 @@
       const line = text.replace(/[^가-힣]/g,'');
       return names.some(name=>{
         for (let i=0; i<=line.length-name.length; i++) {
-          if (screenOcrEditDistance(name,line.slice(i,i+name.length)) <= 1) return true;
+          if (RaidOcr.screenOcrEditDistance(name,line.slice(i,i+name.length)) <= 1) return true;
         }
         return false;
       });
@@ -1072,7 +1072,7 @@
     // 자동 보정은 등록된 모든 이름 중 자모 한 곳의 뚜렷한 오인식 하나만 허용한다.
     // 가까운 타인 캐릭터가 있으면 본인 쪽 후보만 보고 끼워 맞추지 않는다.
     const near = new Set(characterPoolData.map(c => c.name).filter(name =>
-      name?.length === text.length && screenOcrEditDistance(name, text, true) <= 30));
+      name?.length === text.length && RaidOcr.screenOcrEditDistance(name, text, true) <= 30));
     return near.size === 1 ? ownNames.find(name => near.has(name)) || null : null;
   }
 
@@ -1393,7 +1393,7 @@
   function lobbySuggestions(text,pool) {
     if(text.length<2) return [];
     return pool.map(c=>{
-      const d=screenOcrEditDistance(c.name,text,true);
+      const d=RaidOcr.screenOcrEditDistance(c.name,text,true);
       const partial=c.name.endsWith(text) || text.startsWith(c.name);
       return {name:c.name,score:partial?Math.min(d,70):d};
     }).filter(x=>x.score<=Math.min(230,text.length*75))

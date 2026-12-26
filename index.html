@@ -1088,7 +1088,7 @@
           <div class="bg-[#0d1117] p-3.5 rounded-xl border border-gray-800">
             <h4 class="font-bold text-xs mb-1.5 text-yellow-400">Q. 예상 전투력은 어떻게 설정하나요?</h4>
             <p class="text-xs text-gray-300 leading-relaxed">
-              캐릭터 현황 하단의 전투력을 누르면 예상 전투력을 설정할 수 있습니다. 빈 값으로 저장하거나 목표에 도달하면 해제됩니다. 편성 시 목표를 함께 표시하며 정렬과 추천, 입장 안내는 현재 전투력 기준입니다.
+              캐릭터 현황 하단의 전투력을 누르면 예상 전투력을 설정할 수 있습니다. 빈 값으로 저장하거나 목표에 도달하면 해제됩니다. 예상 전투력이 더 높으면 정렬, 추천, 레이드 편성 및 입장 시 골드 안내에 적용됩니다.
             </p>
           </div>
           <div class="bg-[#0d1117] p-3.5 rounded-xl border border-gray-800">
@@ -1565,6 +1565,7 @@
   </div>
 
   <script src="raid-rules.js?schema=4"></script>
+  <script src="raid-ocr.js?v=1"></script>
   <script>
     const IS_DEV = false;  // 정식(index.html). dev.html 은 true 로 되어 있다.
     const SPREADSHEET_ID = '1dDM5LoLM75hhojd8p1vA-095J-HcOgFQPTQiaErXHi0';
@@ -2643,28 +2644,33 @@
       raidChars = new Map(rows.slice(1).map(r => [r[0],r]));
       goldEligibleCharNames = new Set([...raidChars.values()].filter(r=>r[3]==='Y').map(r=>r[0]));
     }
+    function currentCombatPower(name) {
+      return RaidRules.power(rawPower(name));
+    }
     function combatPower(name) {
-      return RaidRules.power(raidChars.get(name)?.[1]);
+      return RaidRules.power(effectiveRawPower(name));
+    }
+    function effectiveRawPower(name) {
+      return Math.max(rawPower(name), targetPower(name));
     }
     function rawPower(name) {
       return Number(String(raidChars.get(name)?.[1] || '').replace(/,/g,'')) || 0;
     }
     function byPower(a,b) {
-      return rawPower(b.name)-rawPower(a.name) || Number(b.level||0)-Number(a.level||0)
+      return effectiveRawPower(b.name)-effectiveRawPower(a.name) || Number(b.level||0)-Number(a.level||0)
         || (a.name||'').localeCompare(b.name||'','ko');
     }
     function targetPower(name) {
       const target=RaidRules.power(raidChars.get(name)?.[6]);
-      return target>combatPower(name) ? target : 0;
+      return target>currentCombatPower(name) ? target : 0;
     }
     function powerLabel(name) {
-      const value=combatPower(name), target=targetPower(name);
+      const value=currentCombatPower(name), target=targetPower(name);
       return (value?value.toLocaleString('ko-KR'):'—')+(target?' → '+target.toLocaleString('ko-KR'):'');
     }
     function powerWarning(c,row) {
       if (!row?.power) return '';
       const power = combatPower(c.name);
-      if (power<row.power && targetPower(c.name)>=row.power) return '예상 전투력 충족 · 현재 ' + (power?'미달':'미확인');
       if (!power) return '전투력 미확인';
       return power < row.power ? '전투력 부족 (' + power + '/' + row.power + ')' : '';
     }
@@ -3639,30 +3645,16 @@
     // 캐릭터풀 이름과 맞춘 뒤 [인원 변경] 창을 그 캐릭터들로 미리 선택해 연다. 저장은 그 창에서 확인할 때만(규칙·겹침 검사 그대로).
     // 캐릭터풀에 한 글자 차이 이름이 많아서(요리조리/요리죠리, 도아가/도화가, 숫자 2/3 등) 비슷한 이름으로 자동 보정하지 않는다:
     // 정확히 일치하고 (비슷한 이름이 없거나 인식 신뢰도가 높을 때)만 자동 선택, 나머지는 후보 중에서 직접 고른다.
-    const TESSERACT_SRC = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
-    const SCREEN_OCR_SURE_CONF = 85;   // 비슷한 이름이 있는 정확 일치를 자동 선택할 최소 신뢰도(이름 글자 중 최저값, 깨끗한 캡처는 89~93)
+    const { loadScreenOcrWorker, splitScreenOcrTokens } = RaidOcr;
+    function matchScreenOcrTokens(tokens, rosterNames) {
+      return RaidOcr.matchScreenOcrTokens(tokens, rosterNames, characterPoolData.map(c => c.name));
+    }
     const SCREEN_OCR_SKIP = -1;        // 후보 대신 [제외]를 고른 상태
-    let screenOcrWorkerPromise = null;
     let screenOcrItems = [];           // [{ text, conf, candidates: [이름], choice: 후보 index | SCREEN_OCR_SKIP | null(미선택) }]
     let screenOcrBusy = false;
     let screenOcrPreviewUrl = '';
     let screenOcrReAdded = new Set();  // 인식 안 된 기존 참여캐릭 중 [빠짐] 칩을 눌러 다시 넣은 이름
     let screenOcrShareReview = false;
-
-    function loadScreenOcrWorker() {
-      if (!screenOcrWorkerPromise) {
-        screenOcrWorkerPromise = new Promise((resolve, reject) => {
-          if (window.Tesseract) return resolve();
-          const s = document.createElement('script');
-          s.src = TESSERACT_SRC;
-          s.onload = resolve;
-          s.onerror = () => reject(new Error('인식 기능을 불러오지 못했습니다.'));
-          document.head.appendChild(s);
-        }).then(() => Tesseract.createWorker('kor'));
-        screenOcrWorkerPromise.catch(() => { screenOcrWorkerPromise = null; }); // 실패하면 다음에 다시 시도
-      }
-      return screenOcrWorkerPromise;
-    }
 
     function setScreenOcrStatus(text, isError) {
       const el = document.getElementById('screenOcrStatus');
@@ -3742,92 +3734,6 @@
       }
       g.putImageData(d, 0, 0);
       return c;
-    }
-
-    const OCR_INITIALS = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
-    const OCR_VOWELS = 'ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ';
-    const OCR_FINALS = ' ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ';
-    const OCR_SIMILAR_CONSONANTS = ['ㅁㅇ', 'ㅇㅎ', 'ㄱㅋ', 'ㅂㅍ', 'ㅅㅈ'];
-    const OCR_SIMILAR_VOWELS = ['ㅜㅡ', 'ㅗㅛ', 'ㅏㅑ', 'ㅓㅕ', 'ㅐㅔ', 'ㅏㅘ', 'ㅓㅝ'];
-
-    function screenOcrSyllableCost(a, b) {
-      const x = a.charCodeAt(0) - 0xac00, y = b.charCodeAt(0) - 0xac00;
-      if (x < 0 || x >= 11172 || y < 0 || y >= 11172) return 100;
-      const split = n => [OCR_INITIALS[Math.floor(n / 588)], OCR_VOWELS[Math.floor(n / 28) % 21], OCR_FINALS[n % 28]];
-      const before = split(x), after = split(y);
-      let cost = 0;
-      for (let i = 0; i < before.length; i++) {
-        if (before[i] === after[i]) continue;
-        const pairs = i === 1 ? OCR_SIMILAR_VOWELS : OCR_SIMILAR_CONSONANTS;
-        cost += pairs.some(pair => pair.includes(before[i]) && pair.includes(after[i])) ? 30 : 75;
-      }
-      return Math.min(cost, 100);
-    }
-
-    function screenOcrEditDistance(a, b, byShape = false) {
-      const step = byShape ? 100 : 1;
-      const prev = Array.from({ length: b.length + 1 }, (_, j) => j * step);
-      for (let i = 1; i <= a.length; i++) {
-        let diag = prev[0];
-        prev[0] = i * step;
-        for (let j = 1; j <= b.length; j++) {
-          const tmp = prev[j];
-          const cost = a[i - 1] === b[j - 1] ? 0 : byShape ? screenOcrSyllableCost(a[i - 1], b[j - 1]) : step;
-          prev[j] = Math.min(prev[j] + step, prev[j - 1] + step, diag + cost);
-          diag = tmp;
-        }
-      }
-      return prev[b.length];
-    }
-
-    // 인식 결과의 줄을 공백 단위 토큰으로 나눈다. 한글은 Tesseract의 words가 글자 하나씩이라 줄 글자를 공백으로 자르고,
-    // 토큰 신뢰도는 그 토큰을 이루는 글자들(words) 중 가장 낮은 값으로 한다.
-    function splitScreenOcrTokens(lines) {
-      const tokens = [];
-      for (const line of lines) {
-        const words = (line.words || []).slice();
-        for (const raw of (line.text || '').split(/\s+/).filter(Boolean)) {
-          let len = 0, conf = 100;
-          while (words.length && len < raw.length) {
-            const w = words.shift();
-            len += (w.text || '').length;
-            conf = Math.min(conf, w.confidence || 0);
-          }
-          tokens.push({ text: raw, confidence: conf });
-        }
-      }
-      return tokens;
-    }
-
-    // 토큰마다 캐릭터풀에서 정확히 같은 이름 + 한두 글자 차이 후보를 찾는다. 후보가 없는 토큰(파티, 모집중 등)은 버린다.
-    // rosterNames(지금 참여캐릭 + 일정표 편성)는 짧은 이름도 두 글자 차이까지 후보로 본다 - 금색 장식 글꼴 영문처럼
-    // 일부가 깨져 읽히는 경우("AP포탈" → "사포탈"). 글자 수 차이가 같으면 한글 자모 모양, 그 다음 명단을 본다.
-    function matchScreenOcrTokens(tokens, rosterNames) {
-      const poolNames = Array.from(new Set(characterPoolData.map(c => c.name)));
-      const roster = new Set(rosterNames || []);
-      const items = [];
-      const seen = new Set();
-      for (const w of tokens) {
-        const text = (w.text || '').replace(/[^0-9A-Za-z가-힣]/g, '');
-        if (text.length < 2 || seen.has(text)) continue;
-        const exact = poolNames.includes(text);
-        // 정확히 일치하면 바꿔 고를 후보는 한 글자 차이만, 일치하지 않으면 긴 이름은 두 글자 차이까지(최대 5개).
-        const maxDist = exact || text.length <= 4 ? 1 : 2;
-        const near = poolNames
-          .filter(n => n !== text)
-          .map(n => ({ n, d: screenOcrEditDistance(n, text), r: roster.has(n) }))
-          .filter(x => x.d <= maxDist || (!exact && x.r && x.d <= 2 && x.d <= x.n.length - 2))
-          .map(x => ({ ...x, shape: screenOcrEditDistance(x.n, text, true) }))
-          .sort((a, b) => a.d - b.d || a.shape - b.shape || b.r - a.r)
-          .slice(0, 5)
-          .map(x => x.n);
-        if (!exact && !near.length) continue;
-        seen.add(text);
-        const conf = Math.round(w.confidence || 0);
-        const sure = exact && (!near.length || conf >= SCREEN_OCR_SURE_CONF);
-        items.push({ text, conf, candidates: exact ? [text, ...near] : near, choice: sure ? 0 : null });
-      }
-      return items;
     }
 
     async function runScreenOcr(blob) {
@@ -4754,7 +4660,7 @@
       const c=characterPoolData.find(c=>c.name===charName);
       if (!c || !canActAsUser(c.user)) return;
       if (!raidCharsReady) return customAlert('전투력 정보를 다시 불러와 주세요.');
-      const input=await customPrompt(charName+' · 현재 전투력 '+(combatPower(charName)||'미확인')+'\n목표 정수를 입력하세요. 비워 두면 해제됩니다.',String(targetPower(charName)||''),'예상 전투력');
+      const input=await customPrompt(charName+' · 현재 전투력 '+(currentCombatPower(charName)||'미확인')+'\n목표 정수를 입력하세요. 비워 두면 해제됩니다.',String(targetPower(charName)||''),'예상 전투력');
       if(input===null || !canActAsUser(c.user)) return;
       const raw=input.trim();
       const plannedPower=raw===''?'':Number(raw.replace(/,/g,''));
@@ -4766,7 +4672,7 @@
       const row=raidChars.get(charName)||[charName];
       row[6]=result.plannedPower;
       raidChars.set(charName,row);
-      renderPoolView();
+      renderRaidStatusDependents();
     }
 
     // ─── 유용한 링크 탭 ─────────────────────────────────
@@ -5052,13 +4958,13 @@
       const time=updated?new Date(updated).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}):'미확인';
       return `<div class="flex items-center text-yellow-400 text-sm font-bold">
         <button class="text-left hover:underline" title="현재 전투력 · 예상 전투력 설정" ${edit?'':'disabled'} onclick="editPlannedPower('${id}')">
-          전투력 ${(combatPower(c.name)||'—').toLocaleString('ko-KR')}${targetPower(c.name)?`<span class="block text-xs text-cyan-300">예상 ${targetPower(c.name).toLocaleString('ko-KR')}</span>`:''}
+          전투력 ${(currentCombatPower(c.name)||'—').toLocaleString('ko-KR')}${targetPower(c.name)?`<span class="block text-xs text-cyan-300">예상 ${targetPower(c.name).toLocaleString('ko-KR')}</span>`:''}
         </button>
         ${edit?`<button class="px-1.5 text-cyan-300" aria-label="전투력 갱신" title="마지막 정상 조회 ${escapeHtml(time)}" onclick="refreshCharacterPower('${id}')">↻</button>`:''}
       </div>`;
     }
     function renderGoldControls(c) {
-      const account=goldAccount(c), row=raidChars.get(c.name)||[], power=combatPower(c.name);
+      const account=goldAccount(c), row=raidChars.get(c.name)||[], power=currentCombatPower(c.name);
       const edit=canActAsUser(c.user), id=escQ(c.name);
       const state=row[4]&&row[4]!=='정상'?row[4]:!power?'미확인':'';
       const label=account.selected?'골드 지정':account.boundOnly?'전액 귀속':'미지정';
@@ -5195,7 +5101,7 @@
       const options = [new Option('직접 입력', '')];
       for (const c of mine) {
         const power = combatPower(c.name);
-        const label = [c.name, power ? power.toLocaleString('ko-KR') : '전투력 미확인'];
+        const label = [c.name, power ? (targetPower(c.name) ? '예상 ' : '') + power.toLocaleString('ko-KR') : '전투력 미확인'];
         if (goldAccount(c).boundOnly) label.push('전액 귀속');
         options.push(new Option(label.join(' · '), c.name));
       }
