@@ -1541,7 +1541,7 @@
     </div>
   </div>
 
-  <script src="raid-rules.js"></script>
+  <script src="raid-rules.js?schema=4"></script>
   <script>
     const IS_DEV = true;  // 테스트(dev.html). 정식 index.html 은 false 로 되어 있다.
     const SPREADSHEET_ID = '1dDM5LoLM75hhojd8p1vA-095J-HcOgFQPTQiaErXHi0';
@@ -1587,6 +1587,7 @@
 
     // 요청 한 번(재시도 없이) - 응답을 기다리는 동안 오버레이를 띄우고, 성공/실패를 실제로 읽는다.
     async function fetchActionOnce(action, payload, loadingText, errorLabel) {
+      if (siteConfig.maintenanceMode) return {status:'error',code:'MAINTENANCE',message:'점검 중에는 저장할 수 없습니다.'};
       showSavingOverlay(loadingText);
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), SAVE_ACTION_TIMEOUT_MS);
@@ -1635,7 +1636,7 @@
           location.reload();
         }
       }
-      if (['toggleWildClear','completeRaidProgress','cancelRaidProgress'].includes(action)) {
+      if (['setWildClear','completeRaidProgress','cancelRaidProgress'].includes(action)) {
         window.RaidShare?.recordClearAction?.(action,payload,result);
       }
       return result;
@@ -1664,25 +1665,16 @@
       ];
     }
 
-    // 표시 순서 = 출시 순 (4막 → 종막 → 세르카 → 성당 → 벨가, 벨가가 최신). 계산 로직은 순서에 의존하지 않는다.
-    const RAID_DEFINITIONS = [
-      { key: 'act4', label: '4막' },
-      { key: 'final', label: '종막' },
-      { key: 'serka', label: '세르카' },
-      { key: 'cathedral', label: '성당' },
-      { key: 'belga', label: '벨가' }
-    ];
-
-
+    const RAID_DEFINITIONS = RaidRules.definitions;
+    const getRaidFamilyKey = RaidRules.family;
+    const raidWeek = RaidRules.week;
+    const baseAccount = RaidRules.baseUser;
+    const kstToday = () => new Date(Date.now()+9*3600000).toISOString().slice(0,10);
 
     // ─── 골드 판별 엔진 설정 ───────────────────────────────────
     // 주간 골드 획득 가능 레이드 수
     const GOLD_SLOT_LIMIT = RaidRules.slots;
-    // 귀속골드를 유통골드 대비 몇 배로 칠 것인가(가중치 w).
-    // 사람마다 판단이 달라서 하나로 못 정하므로 범위로 다룬다.
-    // 두 끝값 모두에서 상위 2개에 들면 '확정', 한쪽에서만 들면 '선택 구간'.
-    const BOUND_GOLD_WEIGHT_LOW = 0.8;
-    const BOUND_GOLD_WEIGHT_HIGH = 1.0;
+
     // 선택 구간 공통 안내 문구 (짝을 특정할 수 없을 때의 기본값)
     const MAYBE_GOLD_DESC = '유통·귀속 가치에 따라 선택할 수 있는 레이드';
     // ─── 참여 상태(불참/지각) 설정 ───────────────────────────
@@ -1694,7 +1686,7 @@
     let pendingSuggestCategory = SUGGEST_CATEGORIES[0];
 
     // 표/툴팁용 짧은 레이드명
-    const RAID_SHORT_NAME = { belga: '벨가', serka: '세르카', cathedral: '성당', final: '종막', act4: '4막' };
+    const RAID_SHORT_NAME = RaidRules.labels;
     // 진행중 레이드가 있으면 파비콘을 전투 버전으로 바꾼다(renderCurrentRaidsBadge).
     const FAVICON_DEFAULT = document.getElementById('favicon').href;
     const FAVICON_LIVE = 'favicon-live.webp';
@@ -1841,7 +1833,7 @@
     // "본인만" 가드 공통 판정 - 대상이 지금 선택된 본인이거나 관리자모드면 true. 새 "본인만" 기능도 이것만 쓰면 된다.
     // (만찬처럼 별도 허용 목록으로 판정하는 곳은 isAdminModeActive()를 직접 쓴다.)
     function canActAsUser(targetUser) {
-      const isMe = !!(selectedUser && targetUser && targetUser.toString().startsWith(selectedUser));
+      const isMe = !!(selectedUser && targetUser && baseAccount(targetUser) === selectedUser);
       return isMe || isAdminModeActive();
     }
 
@@ -1957,15 +1949,24 @@
     let displayedWeek = raidWeek(), lastCharacterPoll = 0;
     async function pollRaidStatusAndVersion() {
       if (displayedWeek !== raidWeek()) { location.reload(); return; }
+      if (!IS_DEV && siteConfig.maintenanceMode) {
+        const config = await fetchSheetCsv('Config',Date.now()).catch(()=>null);
+        if (config?.some(r=>r[0]==='점검모드' && String(r[1]).toUpperCase()==='FALSE')) location.reload();
+        return;
+      }
       if (Date.now()-lastCharacterPoll > 60000) {
         lastCharacterPoll = Date.now();
-        const rows = await fetchSheetCsv('Raid_Characters',Date.now()).catch(()=>null);
+        const [rows,hidden] = await Promise.all(['Raid_Characters','Hidden_Characters'].map(n=>fetchSheetCsv(n,Date.now()).catch(()=>null)));
+        const prevHidden = [...hiddenCharNames].join('|');
+        const wasReady = hiddenCharsReady;
+        if (hidden) parseHiddenCharacters(hidden);
+        if (wasReady!==hiddenCharsReady || prevHidden!==[...hiddenCharNames].join('|')) renderRaidStatusDependents();
         if (rows && JSON.stringify(rows.slice(1))!==JSON.stringify([...raidChars.values()])) {
           parseRaidCharacters(rows);
           renderRaidStatusDependents();
         }
       }
-      if (siteConfig.maintenanceMode && !IS_DEV) return; // 점검 화면에서는 조용히 쉰다
+
       const bust = Date.now();
       const [statusRows, configRows, wildClearsRows] = await Promise.all([
         fetchSheetCsv('Raid_Status', bust).catch(() => null),
@@ -2010,6 +2011,8 @@
         if (raw !== lastConfigRaw) {
           lastConfigRaw = raw;
           parseSiteConfig(configRows);
+          if (!IS_DEV && siteConfig.maintenanceMode) { location.reload(); return; }
+          renderRaidStatusDependents();
           maybeForceReloadOnVersionMismatch();
         }
       }
@@ -2200,28 +2203,10 @@
       drawIcons();
 
       // 각 뷰가 실제로 쓰는 시트만 뒤에서 갱신한다
-      if (view === 'pool') refreshSheets(['Character_Pool', 'Raid_Status', 'Wild_Clears', 'Raid_Characters']);
-      if (view === 'gold') refreshSheets(['Raid_Info', 'Character_Pool', 'Raid_Characters']);
+      if (view === 'pool') refreshSheets(['Hidden_Characters', 'Character_Pool', 'Raid_Status', 'Wild_Clears', 'Raid_Characters']);
+      if (view === 'gold') refreshSheets(['Hidden_Characters', 'Raid_Info', 'Character_Pool', 'Raid_Characters']);
       if (view === 'links') refreshSheets(['Members']);
       if (view === 'schedule') refreshSheets(getScheduleRefreshTargets());
-    }
-
-    // 콤마 포함 문자열/공백/undefined를 안전하게 숫자로 변환
-    function parseGoldNum(v) {
-      if (v === undefined || v === null || v === '') return 0;
-      const n = parseFloat(String(v).replace(/,/g, ''));
-      return isNaN(n) ? 0 : n;
-    }
-
-    // 슬롯 제목/Raid_Info 이름에서 레이드 계열 키를 추출 (일정표 슬롯 매칭과 동일한 키워드 기준)
-    function getRaidFamilyKey(name) {
-      if (!name) return null;
-      if (name.includes('벨가')) return 'belga';
-      if (name.includes('세르카')) return 'serka';
-      if (name.includes('성당')) return 'cathedral';
-      if (name.includes('종막')) return 'final';
-      if (name.includes('4막')) return 'act4';
-      return null;
     }
 
     // 시트 CSV 하나를 받아 파싱까지 끝낸다(실패 시 null). <head>에서 미리 띄워둔 요청이 있으면 한 번만 쓰고 버린다.
@@ -2292,7 +2277,7 @@
         b.slots.forEach(sl => {
           enrichSlotFromPool(sl);
           if (sl.user && !isHeaderWord(sl.user)) {
-            const baseUser = sl.user.split('(')[0].trim();
+            const baseUser = baseAccount(sl.user);
             if (baseUser) {
               groupUsers.add(baseUser);
               allMemberList.add(baseUser);
@@ -2332,7 +2317,18 @@
       SHEET_CONFIG.forEach(cfg => {
         (allRaidInstancesBySheet[cfg.id] || []).forEach(i => all.push(i));
       });
-      window.allRaidInstancesStore = all;
+      // 편성표는 보존하고, 진행 후 추천과 잠금은 실제 참여자 기준으로 계산한다.
+      const actualBlocks = raidStatusData.filter(r=>r.actualRoster?.length);
+      const same = (i,r)=>i.sheetId===r.sheetId && i.blockIndex===r.blockIndex && i.rawRaidTitle===r.rawRaidTitle;
+      const effective = all.filter(i=>!actualBlocks.some(r=>same(i,r)));
+      for (const r of actualBlocks) {
+        for (const c of r.actualRoster) {
+          const orig=all.find(i=>same(i,r)&&i.charName===c.name);
+          effective.push({...orig,sheetId:r.sheetId,blockIndex:r.blockIndex,rawRaidTitle:r.rawRaidTitle,
+            raidTitle:orig?.raidTitle||r.rawRaidTitle,user:c.user,charName:c.name,actual:true});
+        }
+      }
+      window.allRaidInstancesStore = effective;
       calculateGoldEligibilities(all);
       buildRaidCheckStates();
     }
@@ -2354,7 +2350,7 @@
       const statusByBlock = new Map();
       raidStatusData.forEach(s => statusByBlock.set(`${s.sheetId}|${s.blockIndex}|${s.rawRaidTitle}`, s.status));
       const attByUserDate = new Map(); // 같은 키가 여러 개면 getAttendanceFor처럼 마지막 것이 이긴다
-      attendanceData.forEach(a => attByUserDate.set(`${a.user.split('(')[0].trim()}|${a.target}`, a.status));
+      attendanceData.forEach(a => attByUserDate.set(`${baseAccount(a.user)}|${a.target}`, a.status));
       const dateKeyBySheet = new Map();
 
       (window.allRaidInstancesStore || []).forEach(i => {
@@ -2367,8 +2363,8 @@
 
         if (!dateKeyBySheet.has(i.sheetId)) dateKeyBySheet.set(i.sheetId, getCurrentCycleDateKeyForSheet(i.sheetId));
         const dateKey = dateKeyBySheet.get(i.sheetId);
-        const attStatus = (dateKey && i.user) ? attByUserDate.get(`${i.user.split('(')[0].trim()}|${dateKey}`) : null;
-        const isExcluded = attStatus === '불참' || attStatus === '지각' || attStatus === '미정';
+        const attStatus = (dateKey && i.user) ? attByUserDate.get(`${baseAccount(i.user)}|${dateKey}`) : null;
+        const isExcluded = !i.actual && ['불참','지각','미정'].includes(attStatus);
         if (isExcluded) {
           if (!notExcludedSeen.has(key)) excludedMap.set(key, true);
         } else {
@@ -2505,11 +2501,11 @@
         // enrichSlotFromPool이 characterPoolData를 조회하므로 반드시 일정 시트 처리보다 먼저 파싱해야 한다
         // (순서가 바뀌면 첫 로딩에서 슬롯 정보가 전부 '정보 없음'이 된다).
         parseCharacterPool(poolRows);
+        parseRaidInfo(raidRows || []);
         SHEET_CONFIG.forEach((config, idx) => processScheduleSheet(config, sheetRows[idx]));
 
         // Attendance / Raid_Info / Raid_Status 는 없어도 나머지 기능이 동작해야 한다
         if (attRows) parseAttendance(attRows); else attendanceData = [];
-        parseRaidInfo(raidRows || []);
         parseRaidCharacters(rcRows);
 
         // 운영과 같은 점검모드 하드게이트 - dev는 항상 건너뛴다(점검 화면 HTML 주석 참고).
@@ -2630,20 +2626,14 @@
     }
 
     let raidChars = new Map(), raidCharsReady = false;
-    const gateColumns = {belga:4, serka:5, cathedral:6};
-    function raidWeek(now = Date.now()) {
-      const d = new Date(now + 3*3600000);
-      d.setUTCDate(d.getUTCDate() - (d.getUTCDay()+4)%7);
-      return 'W' + d.toISOString().slice(0,10);
-    }
     function parseRaidCharacters(rows) {
-      if (rows?.[0]?.[3] !== '골드지정' || rows[0][6] !== '성당1관') return;
+      if (rows?.[0]?.[3] !== '골드지정' || rows[0][4] !== '조회 상태' || rows[0][5] !== '최근 조회') return;
       raidCharsReady = true;
       raidChars = new Map(rows.slice(1).map(r => [r[0],r]));
       goldEligibleCharNames = new Set([...raidChars.values()].filter(r=>r[3]==='Y').map(r=>r[0]));
     }
     function combatPower(name) {
-      return Number(String(raidChars.get(name)?.[1] || '').replace(/,/g,'')) || 0;
+      return RaidRules.power(raidChars.get(name)?.[1]);
     }
     function powerWarning(c,row) {
       if (!row?.power) return '';
@@ -2662,7 +2652,7 @@
       const res=await saveAction('refreshPower',{charName:name},{loadingText:'전투력 확인 중…',errorLabel:'전투력 조회',keepInputOnFail:true});
       if(res.status!=='success') return;
       const row=raidChars.get(name)||[name];
-      row[1]=res.power||''; row[2]=res.updated; row[7]=res.state; row[8]=res.at;
+      row[1]=res.power||''; row[2]=res.updated; row[4]=res.state; row[5]=res.at;
       raidChars.set(name,row);
       renderRaidStatusDependents();
       if(res.state!=='정상'||res.cached) customAlert((res.cached?'1분 이내 조회한 결과입니다.\n':'')+(res.state==='정상'?'전투력 '+res.power:res.state+(res.power?' · 마지막 정상값을 유지합니다.':' · 전투력을 확인할 수 없어요.')));
@@ -2688,9 +2678,9 @@
     function parseRaidInfo(rows) {
       RaidRules.load(rows);
       raidInfoData = RaidRules.raids.map(r=>({
-        name:r.name+' '+r.mode, abbr:(RAID_SHORT_NAME[getRaidFamilyKey(r.name)]||r.name)+' '+r.mode,
-        mode:r.mode, diff:r.diff, power:r.power, partyType:r.partyType,
-        goldTrade:r.trade, goldBound:r.bound, goldTotal:r.trade+r.bound
+        abbr:(RAID_SHORT_NAME[getRaidFamilyKey(r.name)]||r.name)+' '+r.mode,
+        ...r, name:r.name+' '+r.mode,
+        goldTotal:r.trade+r.bound
       }));
     }
 
@@ -2718,7 +2708,7 @@
       const charObj = characterPoolData.find(c => c.name === charName);
       if (!charObj) return;
 
-      const isMe = selectedUser && charObj.user.startsWith(selectedUser);
+      const isMe = selectedUser && baseAccount(charObj.user) === selectedUser;
       if (!isMe) markAdminAction(); // 본인 캐릭터가 아니면(=관리자모드로 남 것을 고침) 유휴 타이머 갱신
 
       const curIdx = POSITION_CYCLE.indexOf(charObj.pos);
@@ -2928,7 +2918,7 @@
         const firstBlock = info.blocks[0];
         const sortedSlots = getBlockCapacity(firstBlock) > 4 ? orderSlotsFor8Man(firstBlock.slots) : orderSlotsNarrow(firstBlock.slots);
         if (sortedSlots.length > 0) {
-          const firstUserBase = (sortedSlots[0].user || '').split('(')[0].trim();
+          const firstUserBase = baseAccount(sortedSlots[0].user);
           const restCount = sortedSlots.length - 1;
           displayTabTitle = firstUserBase + (restCount > 0 ? ` +${restCount}명` : '');
         }
@@ -3388,12 +3378,12 @@
         return "상단 헤더의 [내 캐릭터 강조]에서 본인 계정을 먼저 선택해 주세요!";
       }
       // 주차 시작 여부는 안 본다 - 임시 레이드는 W로만 기록돼 조기 리셋 유예 기간에도 진행해도 된다.
-      const myUsers = new Set(chars.map(c => (c.user || '').split('(')[0].trim()).filter(Boolean));
+      const myUsers = new Set(chars.map(c => baseAccount(c.user)).filter(Boolean));
       const conflict = raidStatusData.find(s => {
         if (s.status !== '진행중') return false;
         const otherUsers = new Set(
-          ((sheetsDataStore[s.sheetId] && sheetsDataStore[s.sheetId].blocks[s.blockIndex] && sheetsDataStore[s.sheetId].blocks[s.blockIndex].slots) || [])
-            .map(sl => (sl.user || '').split('(')[0].trim())
+          getEffectiveBlockSlots(s.sheetId,s.blockIndex,s.rawRaidTitle).slots
+            .map(sl => baseAccount(sl.user))
             .filter(Boolean)
         );
         return Array.from(otherUsers).some(u => myUsers.has(u));
@@ -3421,10 +3411,10 @@
       // 다른 레이드는 참여캐릭, 이 레이드는 진행하면 정해질 기본값 기준.
       const getBlockUsers = (sid, bidx, title) => new Set(
         getEffectiveBlockSlots(sid, bidx, title).slots
-          .map(sl => (sl.user || '').split('(')[0].trim())
+          .map(sl => baseAccount(sl.user))
           .filter(Boolean)
       );
-      const myUsers = getBlockUsers(sheetId, blockIndex, rawRaidTitle);
+      const myUsers = new Set(buildDefaultActualRoster(sheetId,blockIndex,kstToday()).map(c=>baseAccount(c.user)));
       const otherInProgress = raidStatusData.find(s => {
         if (s.status !== '진행중') return false;
         const isSameBlock = s.sheetId === sheetId && s.blockIndex === blockIndex && s.rawRaidTitle === rawRaidTitle;
@@ -3446,8 +3436,8 @@
       raidStatusData = raidStatusData.filter(s =>
         !(s.sheetId === sheetId && s.blockIndex === blockIndex && s.rawRaidTitle === rawRaidTitle)
       );
-      const startedDateKey = sheetId === TEMP_RAID_SHEET_ID_JS ? '' : fmtDate(new Date());
-      raidStatusData.push({ sheetId, blockIndex, rawRaidTitle, status: '진행중', startedBy: selectedUser, startedAt: '', completedAt: '', actualRoster: buildDefaultActualRoster(sheetId, blockIndex, startedDateKey) });
+      raidStatusData.push({sheetId,blockIndex,rawRaidTitle,status:'진행중',startedBy:selectedUser,startedAt:result.startedAt,completedAt:'',actualRoster:parseActualRoster(result.actual)});
+      recalcGoldFromStore();
       renderActiveTabContent();
       renderCurrentRaidsBadge();
 
@@ -3462,7 +3452,7 @@
         // 원래 편성에 없던(인원 변경으로 들어온) 캐릭터는 getEffectiveBlockSlots가 같은 규칙으로 판정해 goldStatus에 넣어 둔다.
         const goldStatus = s.goldStatus || slotGoldStatusMap[s.slotUid] || 'NONE';
         const maybeDesc = goldStatus === 'MAYBE' ? getMaybePairDesc(s.name) : '';
-        const isMe = selectedUser && (s.user || '').startsWith(selectedUser);
+        const isMe = selectedUser && baseAccount(s.user) === selectedUser;
 
         // 진행중 + 내 캐릭터인데 골드를 못 받거나(NONE)/선택 구간(MAYBE)이면 경고색으로 표시한다.
         const rowStyle = !isMe
@@ -3569,7 +3559,7 @@
       });
 
       // 새로 들어온 사람이 진행중인 다른 레이드에 있으면 막는다(진행 시작 때의 겹침 검사와 같은 규칙).
-      const base = u => (u || '').split('(')[0].trim();
+      const base = baseAccount;
       const myUsers = new Set(chars.map(c => base(c.user)).filter(Boolean));
       const overlapping = raidStatusData.find(s => {
         if (s.status !== '진행중') return false;
@@ -3594,6 +3584,7 @@
 
       const info = getRaidStatusFor(sheetId, blockIndex, rawRaidTitle);
       if (info) info.actualRoster = chars;
+      recalcGoldFromStore();
       closeAddBlockModal(); // 편집 모드면 진행중 레이드 창으로 돌아가서 바뀐 명단을 보여준다
       renderActiveTabContent();
     }
@@ -3615,6 +3606,7 @@
         target.blockIndex,
         getDateKeyFromRaidStartedAt(info.startedAt) || null
       );
+      recalcGoldFromStore();
       openRaidProgressModal(target.sheetId, target.blockIndex, target.rawRaidTitle, target.displayTitle);
     }
 
@@ -3997,11 +3989,11 @@
       if (!selectedUser) {
         return `<p class="text-xs text-gray-600">상단 "내 캐릭터 강조"에서 본인을 선택하면 다음 레이드에 어떤 캐릭터로 가야 하는지 알려줍니다.</p>`;
       }
-      const myNextSlot = nextSlots.find(s => (s.user || '').startsWith(selectedUser));
+      const myNextSlot = nextSlots.find(s => baseAccount(s.user) === selectedUser);
       if (!myNextSlot) {
         return `<p class="text-xs text-gray-600">다음 레이드에는 내 캐릭터가 없습니다.</p>`;
       }
-      const myCurrentSlot = currentSlots.find(s => (s.user || '').startsWith(selectedUser));
+      const myCurrentSlot = currentSlots.find(s => baseAccount(s.user) === selectedUser);
       const needsAccountSwitch = myCurrentSlot && myCurrentSlot.user !== myNextSlot.user;
       const switchNote = needsAccountSwitch
         ? `<p class="text-[11px] text-orange-400 mt-1">⚠ 계정 전환 필요 (${myCurrentSlot.user} → ${myNextSlot.user})</p>`
@@ -4040,7 +4032,7 @@
       // 스크롤해도 보이는 고정 헤더에도 짧은 배지를 띄운다.
       const goldWarnEl = document.getElementById('raidProgressGoldWarning');
       if (goldWarnEl) {
-        const mySlot = (isInProgress && selectedUser) ? rosterSlots.find(s => (s.user || '').startsWith(selectedUser)) : null;
+        const mySlot = (isInProgress && selectedUser) ? rosterSlots.find(s => baseAccount(s.user) === selectedUser) : null;
         const goldStatus = mySlot ? (mySlot.goldStatus || slotGoldStatusMap[mySlot.slotUid] || 'NONE') : null;
         if (!goldStatus || goldStatus === 'EARN') {
           goldWarnEl.classList.add('hidden');
@@ -4104,7 +4096,7 @@
       const set = new Set();
       characterPoolData.forEach(c => {
         const raw = (c.user || '');
-        if (raw.split('(')[0].trim() !== person) return;
+        if (baseAccount(raw) !== person) return;
         const m = raw.match(/\(([^)]+)\)/);
         if (m) set.add(m[1]);
       });
@@ -4569,7 +4561,7 @@
           ? slot.level.toLocaleString('ko-KR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
           : '정보 없음';
 
-        const isMe = selectedUser && displayUser.startsWith(selectedUser);
+        const isMe = selectedUser && baseAccount(displayUser) === selectedUser;
         const isSupporter = slot.pos === '서포터';
         const isSwap = slot.pos === '스왑가능';
         const actsAsSupporter = isSupporter || (isSwap && !hasRealSupporter);
@@ -4718,22 +4710,26 @@
 
 
       // 화면이 오래됐을 수 있어 저장 API가 같은 규칙으로 한 번 더 확인한다(evaluateRaidCheckStateGS).
-      const result = await saveAction('toggleWildClear', { charName, raidKey }, {
-        errorLabel: '숙제 상태 저장'
-      });
-      if (result.status !== 'success') return;
+      await saveClearState(charName,raidKey,curStatus !== 'W');
+    }
 
-      const wcKey = `${charName}|${raidKey}`;
-      if (result.cleared) wildClearsData.set(wcKey, '개별수동'); else wildClearsData.delete(wcKey);
+    async function saveClearState(charName,raidKey,cleared) {
+      const result = await saveAction('setWildClear',{charName,raidKey,cleared},{
+        errorLabel:'숙제 상태 저장',loadingText:cleared?'완료 체크 중...':'완료 체크 해제 중...'
+      });
+      if (result.status !== 'success' || result.cleared !== cleared) return false;
+      const key = charName+'|'+raidKey;
+      if (cleared) wildClearsData.set(key,result.category || '개별수동');
+      else wildClearsData.delete(key);
       renderRaidStatusDependents();
+      return true;
     }
 
     // 본인 캐릭터의 예정 레벨(Character_Pool G열)을 직접 수정한다 - 비우면 취소, 숫자를 넣으면 그 값으로 고정
-    // (슬롯 추가/교체 때의 자동 상향과 달리 낮추는 것도 가능).
     async function editPlannedLevel(charName) {
       const charObj = characterPoolData.find(c => c.name === charName);
       if (!charObj) return;
-      if (!(selectedUser && charObj.user.startsWith(selectedUser))) markAdminAction();
+      if (!(selectedUser && baseAccount(charObj.user) === selectedUser)) markAdminAction();
 
       const input = await customPrompt(
         `${charName} 의 예정 레벨을 입력해 주세요.\n(현재 레벨: ${charObj.currentLevel.toFixed(2)} / 비워두면 예정 레벨 해제)`,
@@ -4927,7 +4923,7 @@
 
     async function unhideCharacter(name) {
       const c = characterPoolData.find(x => x.name === name);
-      const isMe = !c || !!(selectedUser && c.user.startsWith(selectedUser));
+      const isMe = !c || !!(selectedUser && baseAccount(c.user) === selectedUser);
       if (!isMe) markAdminAction();
 
       const result = await saveAction('toggleHiddenCharacter', { charName: name }, {
@@ -4992,7 +4988,7 @@
     function matchesUserFilter(c, uFilter) {
       if (!uFilter) return true;
       const user = c.user || '';
-      return uFilter.includes('(') ? user === uFilter : user.split('(')[0].trim() === uFilter;
+      return uFilter.includes('(') ? user === uFilter : baseAccount(user) === uFilter;
     }
 
     // 유저 하나의 계정 목록(Character_Pool 유저명 괄호 안 값) - 1개뿐이면 계정 칸이 필요 없어 빈 배열.
@@ -5000,7 +4996,7 @@
       const accounts = new Set();
       characterPoolData.forEach(c => {
         const user = c.user || '';
-        if (user.includes('(') && user.split('(')[0].trim() === baseUser) accounts.add(user);
+        if (user.includes('(') && baseAccount(user) === baseUser) accounts.add(user);
       });
       return accounts.size >= 2 ? Array.from(accounts).sort() : [];
     }
@@ -5045,7 +5041,7 @@
       const account=goldAccount(c), row=raidChars.get(c.name)||[], power=combatPower(c.name);
       const edit=canActAsUser(c.user), id=escQ(c.name);
       const time=row[2]?new Date(row[2]).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}):'';
-      const state=row[7]&&row[7]!=='정상'?row[7]:!power?'미확인':'';
+      const state=row[4]&&row[4]!=='정상'?row[4]:!power?'미확인':'';
       const label=account.selected?'골드 지정':account.boundOnly?'전액 귀속':'미지정';
       return `<div class="text-xs space-y-2">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -5102,14 +5098,14 @@
       }
 
       grid.innerHTML = filtered.map(c => {
-        const isMe = selectedUser && c.user.startsWith(selectedUser);
+        const isMe = selectedUser && baseAccount(c.user) === selectedUser;
         const canEditPos = canActAsUser(c.user) && POSITION_EDITABLE_JOBS.includes(c.job);
         const posBadge = canEditPos
           ? `<span class="cursor-pointer hover:brightness-125 transition" onclick="cycleCharPosition('${escQ(c.name)}')" title="클릭해서 포지션 변경 (딜러 → 서포터 → 스왑가능 순환)">${renderPosBadge(c.pos, 'px-2')}</span>`
           : renderPosBadge(c.pos, 'px-2');
 
         const tierMap = computeGoldTiers(c.name);
-        const visibleRaidKeys = new Set(Object.keys(gateColumns));
+
         const maybeDesc = Object.values(tierMap).includes('MAYBE') ? getMaybePairDesc(c.name) : '';
         return `
           <div class="pool-card card-bg p-4 rounded-xl border border-gray-800 flex flex-col justify-between space-y-3 ${isMe ? 'border-yellow-500/50 bg-yellow-950/10' : ''}">
@@ -5138,7 +5134,7 @@
                 ${canActAsUser(c.user) ? `onclick="editPlannedLevel('${escQ(c.name)}')" title="클릭해서 예정 레벨 수정"` : ''}
               >${c.level.toLocaleString('ko-KR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
               <div class="flex items-center flex-wrap justify-end gap-1">
-                ${RAID_DEFINITIONS.filter(def => visibleRaidKeys.has(def.key)).map(def => renderRaidTag(
+                ${RAID_DEFINITIONS.map(def => renderRaidTag(
                   def.label, getCharRaidStatus(c.name, def.key), c.level, def.key, c.name,
                   tierMap[def.key], maybeDesc, isRaidCheckLocked(c.name, def.key)
                 )).join('')}
@@ -5221,34 +5217,33 @@
       const best = new Map();
       for (const r of rows) {
         const prev = best.get(r.key);
-        if (!prev || r.payout > prev.payout || (r.payout === prev.payout && r.trade > prev.trade)) {
+        if (!prev || RaidRules.compare(r,prev)>0) {
           best.set(r.key, r);
         }
       }
       const candidates = [...best.values()];
-      const low = goldStatusAt(candidates, BOUND_GOLD_WEIGHT_LOW, GOLD_SLOT_LIMIT);
-      const high = goldStatusAt(candidates, BOUND_GOLD_WEIGHT_HIGH, GOLD_SLOT_LIMIT);
+      const tiers = RaidRules.tiers(candidates);
       for (const r of candidates) {
-        if (low[r.key] === 'in' && high[r.key] === 'in') r.pick = '추천';
-        else if (low[r.key] !== 'out' || high[r.key] !== 'out') r.pick = '선택';
+        if (tiers[r.key] === 'EARN') r.pick = '추천';
+        if (tiers[r.key] === 'MAYBE') r.pick = '선택';
       }
     }
 
     function renderGoldTableView(syncCharacters = true) {
       if (syncCharacters) syncRewardCharacters();
-      const power = rewardPower.value === '' ? null : rewardPower.valueAsNumber;
+      const power = rewardPower.value === '' ? null : RaidRules.power(rewardPower.valueAsNumber);
       const mode = document.getElementById('rewardMode').value;
       const boundOnly = rewardBound.checked;
       const fmt = n => n.toLocaleString('ko-KR');
       const body = document.getElementById('goldTableBody');
       const hint = document.getElementById('rewardHint');
       const seen = new Set();
-      const eligible = RaidRules.raids.filter(r => (!mode || r.mode === mode) && (power === null || r.power <= power))
+      const eligible = RaidRules.raids.filter(r => (!mode || r.mode === mode) && (power === null || RaidRules.eligible(r,power)))
         .map(r => {
           const {trade, bound, total} = RaidRules.reward(r, boundOnly);
           return {...r, key:r.name, trade, bound, payout:total};
         })
-        .sort((a,b) => b.power - a.power || b.payout - a.payout || b.trade - a.trade)
+        .sort((a,b) => b.power - a.power || RaidRules.compare(b,a))
         .filter(r => {
           if (power === null) return true;
           const key = r.name + '|' + r.mode;
@@ -5311,56 +5306,20 @@
       const best=new Map();
       for(const r of RaidRules.raids) {
         const key=getRaidFamilyKey(r.name), plan=planned.get(key);
-        if(!key || r.power>power || (plan && (r.mode!==plan.mode||r.diff!==plan.diff))) continue;
+        if(!key || !RaidRules.eligible(r,power) || (plan && (r.mode!==plan.mode||r.diff!==plan.diff))) continue;
         const {total,trade,bound}=RaidRules.reward(r,boundOnly);
         const prev=best.get(key);
-        if(!prev||total>prev.payout||(total===prev.payout&&trade>prev.trade))
+        if(!prev || RaidRules.compare({payout:total,trade},prev)>0)
           best.set(key,{key,name:r.name,mode:r.mode,diff:r.diff,payout:total,trade,bound,scheduled:!!plan});
       }
-      return [...best.values()].sort((a,b)=>b.payout-a.payout||b.trade-a.trade);
+      return [...best.values()].sort((a,b)=>RaidRules.compare(b,a));
     }
 
-    // 귀속골드 가중치 w를 적용한 환산 점수
-    function goldScore(raid, w) {
-      return raid.trade + raid.bound * w;
-    }
-
-    // 특정 w에서 각 레이드가 상위 GOLD_SLOT_LIMIT개 안에 드는지 판정.
-    // 'in'     : 나보다 점수가 높은 것 + 나와 동점인 것을 다 합쳐도 골드칸에 들어감 (확실히 획득)
-    // 'out'    : 나보다 점수가 높은 것만 이미 골드칸을 다 채움 (확실히 미획득)
-    // 'border' : 동점 그룹이 남은 칸을 넘침 (그 중 일부만 받을 수 있음)
-    // 총액이 같을 때만 유통골드로 순위를 정한다. 전액 귀속이면 둘 다 0이라 동점이다.
-    function goldStatusAt(candidates, w, slots) {
-      const statusMap = {};
-      candidates.forEach(r => {
-        const ranks = candidates.map(o => o.payout === r.payout
-          ? o.trade - r.trade
-          : goldScore(o, w) - goldScore(r, w));
-        const higher = ranks.filter(delta => delta > 0).length;
-        const atLeast = ranks.filter(delta => delta >= 0).length;
-
-        if (higher >= slots) statusMap[r.key] = 'out';
-        else if (atLeast <= slots) statusMap[r.key] = 'in';
-        else statusMap[r.key] = 'border';
-      });
-      return statusMap;
-    }
-
-    // 귀속골드 가중치 w의 양 끝값에서 각각 순위를 매기고 결과를 합친다.
-    //   양쪽 다 획득  -> EARN  (확정)
-    //   양쪽 다 미획득 -> NONE
-    //   한쪽만 획득   -> MAYBE (선택 구간: w를 어떻게 보느냐에 따라 갈림)
     function computeGoldTiers(name,title='') {
-      const candidates=getGoldRaidCandidates(name,title);
-      const low=goldStatusAt(candidates,BOUND_GOLD_WEIGHT_LOW,GOLD_SLOT_LIMIT);
-      const high=goldStatusAt(candidates,BOUND_GOLD_WEIGHT_HIGH,GOLD_SLOT_LIMIT);
-      const map={};
-      for(const key of Object.keys(gateColumns)){
-        if(!combatPower(name)) map[key]='UNKNOWN';
-        else if(!low[key]||(low[key]==='out'&&high[key]==='out')) map[key]='NONE';
-        else map[key]=low[key]==='in'&&high[key]==='in'?'EARN':'MAYBE';
-      }
-      return map;
+      const tiers = RaidRules.tiers(getGoldRaidCandidates(name,title));
+      const missing = combatPower(name) ? 'NONE' : 'UNKNOWN';
+      for (const {key} of RAID_DEFINITIONS) if (!tiers[key]) tiers[key] = missing;
+      return tiers;
     }
 
     // ─── 블록 정원 계산 ───────────────────────────────────────
@@ -5395,7 +5354,7 @@
     // 선택된 계정의 캐릭이 이 블록에 이미 들어가 있는지
     function userInBlock(block) {
       if (!selectedUser) return true;
-      return block.slots.some(s => (s.user || '').startsWith(selectedUser));
+      return block.slots.some(s => baseAccount(s.user) === selectedUser);
     }
 
     // 선택 구간 툴팁 문구. 해당 레벨의 선택 구간 짝과 골드 액수를 보여준다.
@@ -5691,9 +5650,9 @@
     // 해당 날짜에 유저가 등록한 상태(가장 최근 것 우선)
     function getAttendanceFor(userName, dateKey) {
       if (!userName || !dateKey) return null;
-      const base = userName.split('(')[0].trim();
+      const base = baseAccount(userName);
       const hits = attendanceData.filter(a =>
-        a.target === dateKey && a.user.split('(')[0].trim() === base
+        a.target === dateKey && baseAccount(a.user) === base
       );
       return hits.length ? hits[hits.length - 1] : null;
     }
@@ -5764,12 +5723,12 @@
     // 하위 난이도를 고르면 그만큼 손실이므로 경고로 알려준다 (막지는 않는다).
     function getHigherDiffLoss(power, famKey, currentRow) {
       if (!famKey || !currentRow) return 0;
-      const curTotal = parseGoldNum(currentRow.goldTotal);
+      const curTotal = currentRow.goldTotal;
       let best = curTotal;
       raidInfoData.forEach(r => {
         if (getRaidFamilyKey(r.name) !== famKey) return;
-        if (!power || power < r.power || r.mode !== currentRow.mode) return;
-        const t = parseGoldNum(r.goldTotal);
+        if (!RaidRules.eligible(r,power) || r.mode !== currentRow.mode) return;
+        const t = r.goldTotal;
         if (t > best) best = t;
       });
       return best - curTotal;
@@ -5781,10 +5740,10 @@
       const famKey = getRaidFamilyKey(raidTitle);
       const row = getBlockRaidRow(raidTitle);
       // 관리자모드로 남의 슬롯을 열었을 때도 후보는 그 슬롯 주인의 캐릭터여야 한다.
-      const targetUser = (ownerUser || selectedUser || '').split('(')[0].trim();
+      const targetUser = baseAccount(ownerUser || selectedUser);
 
       return characterPoolData
-        .filter(c => c.user.split('(')[0].trim() === targetUser && (!hiddenCharNames.has(c.name) || c.name === currentCharName))
+        .filter(c => baseAccount(c.user) === targetUser && (!hiddenCharNames.has(c.name) || c.name === currentCharName))
         .map(c => {
           const isCurrent = c.name === currentCharName;
 
@@ -5942,7 +5901,7 @@
       const slot = JSON.parse(decodeURIComponent(slotJsonEncoded));
 
       // 본인 슬롯이 아니면 열지 않는다(관리자모드 예외) - 슬롯 클릭이 이미 막혀 있지만 이중 방어.
-      const isMySlot = slot.user.startsWith(selectedUser);
+      const isMySlot = baseAccount(slot.user) === selectedUser;
       if (!canActAsUser(slot.user)) {
         customAlert(`다른 유저(${slot.user})의 슬롯은 변경할 수 없습니다.`);
         return;
@@ -6324,7 +6283,7 @@
     function resetAddBlockUserFilter(cands) {
       const select = document.getElementById('addBlockUserFilter');
       if (!select) return;
-      const baseUsers = new Set(cands.map(x => (x.c.user || '').split('(')[0].trim()).filter(Boolean));
+      const baseUsers = new Set(cands.map(x => baseAccount(x.c.user)).filter(Boolean));
       select.innerHTML = '<option value="" class="bg-[#161b22]">전체 유저</option>' +
         Array.from(baseUsers).sort().map(u => `<option value="${u}" class="bg-[#161b22]">${u}</option>`).join('');
       select.value = '';
@@ -6397,10 +6356,10 @@
       } else {
         // 유저당 최대 1명 - 같은 유저(본/부 계정 포함)의 다른 캐릭터를 이미 골랐으면 새로 고른 캐릭터로 바꾼다.
         const c = characterPoolData.find(x => x.name === name);
-        const baseUser = c ? (c.user || '').split('(')[0].trim() : '';
+        const baseUser = c ? baseAccount(c.user) : '';
         const sameUserChars = Array.from(addBlockSelectedChars).filter(n => {
           const cc = characterPoolData.find(x => x.name === n);
-          return cc && (cc.user || '').split('(')[0].trim() === baseUser;
+          return cc && baseAccount(cc.user) === baseUser;
         });
         // 같은 유저 캐릭터 교체는 인원 수가 그대로라 정원 검사는 새 유저를 추가할 때만.
         if (sameUserChars.length === 0 && addBlockSelectedChars.size >= addBlockCurrentCap) {
@@ -6470,7 +6429,7 @@
       const seen = new Set();
       for (const n of addBlockSelectedChars) {
         const c = characterPoolData.find(x => x.name === n);
-        const base = c ? (c.user || '').split('(')[0].trim() : '';
+        const base = c ? baseAccount(c.user) : '';
         if (!base) continue;
         if (seen.has(base)) return true;
         seen.add(base);
@@ -6487,7 +6446,7 @@
       if (members.size === 0) return true;
       return Array.from(addBlockSelectedChars).some(n => {
         const c = characterPoolData.find(x => x.name === n);
-        return c && members.has((c.user || '').split('(')[0].trim());
+        return c && members.has(baseAccount(c.user));
       });
     }
 
@@ -6517,7 +6476,7 @@
       // 시트에 써온 유저-컬럼 순서에 맞춰 써야 다른 블록과 컬럼이 덜 어긋난다(그 시트에 없던 유저는 뒤로).
       const order = (sheetsDataStore[addBlockTargetSheet] && sheetsDataStore[addBlockTargetSheet].users) || [];
       const rank = c => {
-        const i = order.indexOf((c.user || '').split('(')[0].trim());
+        const i = order.indexOf(baseAccount(c.user));
         return i === -1 ? order.length : i;
       };
       chars.sort((a, b) => rank(a) - rank(b));
@@ -6629,12 +6588,12 @@
     function renderAttendanceMyList() {
       const box = document.getElementById('attendanceMyList');
       if (!box) return;
-      const base = selectedUser.split('(')[0].trim();
+      const base = baseAccount(selectedUser);
       const todayKey = fmtDate(new Date());
 
       const latest = {};
       attendanceData.forEach(a => {
-        if (a.user.split('(')[0].trim() !== base) return;
+        if (baseAccount(a.user) !== base) return;
         if (a.target < todayKey) return;
         latest[a.target] = a;
       });
@@ -6720,9 +6679,9 @@
       });
       if (result.status !== 'success') return;
 
-      const base = selectedUser.split('(')[0].trim();
+      const base = baseAccount(selectedUser);
       attendanceData = attendanceData.filter(a =>
-        !(a.target === dateKey && a.user.split('(')[0].trim() === base)
+        !(a.target === dateKey && baseAccount(a.user) === base)
       );
       buildRaidCheckStates();
       renderAttendanceMyList();
@@ -6798,9 +6757,9 @@
       if (!box) return;
       if (!selectedUser) { box.innerHTML = ''; return; }
 
-      const base = selectedUser.split('(')[0].trim();
+      const base = baseAccount(selectedUser);
       const mine = suggestionsData
-        .filter(x => x.user.split('(')[0].trim() === base)
+        .filter(x => baseAccount(x.user) === base)
         .slice()
         .reverse();
 
@@ -6842,11 +6801,11 @@
       });
       if (result.status !== 'success') return;
 
-      const base = selectedUser.split('(')[0].trim();
+      const base = baseAccount(selectedUser);
       let removedOne = false;
       suggestionsData = suggestionsData.filter(x => {
         if (removedOne) return true;
-        const mine = x.user.split('(')[0].trim() === base;
+        const mine = baseAccount(x.user) === base;
         if (mine && x.content === content && (x.state || '접수') === '접수') {
           removedOne = true;
           return false;

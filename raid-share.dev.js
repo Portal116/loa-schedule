@@ -9,13 +9,12 @@
 //     관리자 전체 명단은 입장 후 별도로 읽는다.
 //  3) 레이드 안 왼쪽 위: "골드 보상 설정"으로 골드 알림 자동 닫기, 마지막 관문 뒤 "나가기" 버튼으로 레이드 끝 판정
 //     (일정표 밖이면 내 캐릭터 완료 체크, 일정표 레이드면 관리자 모드에서 [완료 처리] 누른 것처럼 처리).
-//  4) [ESC 읽기] 버튼(수동): 게임 메뉴 레이드 목록으로 캐릭터 현황 완료 체크를 맞춘다("참여 완료" 체크, "참여 가능"이면 개별 체크 해제).
+//  4) [ESC 읽기] 버튼(수동): 게임 메뉴 레이드 목록으로 캐릭터 현황 완료 체크를 맞춘다(체크 표시가 확인된 항목만 추가).
 (function () {
   'use strict';
 
   const TICK_MS = 2000;
   const SELF_RECHECK_MS = 15000;       // 같은 노란 이름도 주기적으로 OCR로 재검증한다.
-  const PARTY_RELOCATE_MIN_MS = 15000; // 파티창 다시 찾기 최소 간격(화면 전체 읽기는 1~3초 걸림)
   const PARTY_FRESH_MS = 3 * 60 * 1000;
   const ROSTER_WATCH_MS = 30 * 1000;  // 레이드 시작 후 관리자 참여자 목록을 읽는 최대 시간
   // 관리자의 이름 표시가 켜진 게임 화면 기준. 오른쪽 목록은 1756×987 실측으로,
@@ -26,22 +25,12 @@
   ];
   const ROSTER_NAME_READS = 2;
   const END_WATCH_MS = 90 * 60 * 1000; // 입장 창 뒤 레이드 끝("나가기")을 기다리는 최대 시간
-  const PARTY_REGION_KEY = 'loa_share_party_region';
   // 입장 창은 항상 가운데라 화면 비율로 충분하다(1337~1919px 창모드 스샷 4장 기준 + 여유).
   const DIALOG_REGION = { x: 0.385, y: 0.27, w: 0.23, h: 0.46 };
-  const DEFAULT_PARTY_REGION = { x: 0.665, y: 0.15, w: 0.335, h: 0.45 }; // 16인(파티 4개)까지
-  // 게임 화면 이름 → 레이드 계열(getRaidFamilyKey로 안 잡히는 것만). 입장 창은 보스 이름, 파티창은 지역 이름으로 나온다.
-  const GAME_RAID_ALIASES = [
-    ['코르부스', 'serka'], ['고통의 마녀', 'serka'], ['빙결의 성소', 'serka'],
-    ['크라그마', 'belga'], ['계율자', 'belga'], ['안식의 묘원', 'belga'],
-    ['카제로스', 'final'], ['최후의 날', 'final'],
-    ['파멸의 성채', 'act4'], ['지평', 'cathedral'], ['구원의 종탑', 'cathedral'], ['종탑', 'cathedral']
-  ];
+  const GAME_RAID_ALIASES = RaidRules.aliases;
 
   let stream = null, video = null, tickWorker = null, busy = false;
   let frame = null;                    // 재사용 캔버스(매 박자 전체 프레임)
-  let partyRegion = loadPartyRegion(), partyMiss = 0, lastLocateAt = 0;
-  let lastParty = null;                // { at, items, names }
   let dialogOpen = false, dialogClosedAt = 0;
   let lastEntrySample = -Infinity;
   let entryGoldSamples = 0;
@@ -713,7 +702,7 @@
     if (isRaidCheckLocked(charName, famKey) || scheduledPendingRow(charName, famKey)) return false;
     if (inProgressTargets().some(t => t.famKey === famKey && t.slots.some(s => s.name === charName))) return false;
     const c = characterPoolData.find(x => x.name === charName);
-    return !!c && !!gateColumns[famKey];
+    return !!c && RAID_DEFINITIONS.some(r=>r.key===famKey);
   }
 
   // 일정표 밖: 캐릭터 현황 개별 완료로 체크(캐릭터 현황에서 직접 누를 때와 같은 저장).
@@ -797,17 +786,10 @@
     }
   }
 
-  // 캐릭터 현황 개별 완료 체크(on=true)/해제(false) - 캐릭터 현황에서 칸을 누를 때와 같은 저장(toggleWildClear는 뒤집기라
-  // 부르는 쪽에서 지금 상태가 반대인지 먼저 확인한다).
   async function setManualClear(charName, famKey, on) {
-    const result = await saveAction('toggleWildClear', { charName, raidKey: famKey }, {
-      errorLabel: on ? '완료 체크' : '완료 체크 해제', loadingText: on ? '완료 체크 중...' : '완료 체크 해제 중...'
-    });
-    if (!result || result.status !== 'success') { log(`${on ? '완료 체크' : '체크 해제'} 실패: ${charName} ${RAID_SHORT_NAME[famKey] || famKey}`); return false; }
-    const k = `${charName}|${famKey}`;
-    if (result.cleared) wildClearsData.set(k, '개별수동'); else wildClearsData.delete(k);
-    renderRaidStatusDependents();
-    return true;
+    const ok = await saveClearState(charName, famKey, on);
+    if (!ok) log('완료 상태 저장 실패: '+charName+' '+famKey);
+    return ok;
   }
 
   function checkGoldSetting(hud) {
@@ -947,20 +929,17 @@
   }
 
   // ─── 레이드 금액 도우미 (Raid_Info) ─────────────────────────
-  function compareReward(a,b) {
-    return a.payout - b.payout || a.trade - b.trade;
-  }
+  const compareReward = RaidRules.compare;
   function rowEntry(r,charName) {
-    const c=characterPoolData.find(x=>x.name===charName);
-    const payout=parseGoldNum(r.goldTotal);
-    const trade=c && goldAccount(c).boundOnly ? 0 : parseGoldNum(r.goldTrade);
-    return {power:r.power,key:getRaidFamilyKey(r.name),mode:r.mode,diff:r.diff.trim(),payout,trade,bound:payout-trade};
+    const c = characterPoolData.find(x=>x.name===charName);
+    const {total,trade,bound} = RaidRules.reward(r,c && goldAccount(c).boundOnly);
+    return {power:r.power,key:getRaidFamilyKey(r.name),mode:r.mode,diff:r.diff.trim(),payout:total,trade,bound};
   }
   function familyRows(key,charName) {
     return raidInfoData.filter(r=>getRaidFamilyKey(r.name)===key).map(r=>rowEntry(r,charName));
   }
   function candidateDiffs(key,power,charName) {
-    const rows=familyRows(key,charName).filter(r=>power>=r.power).sort((a,b)=>compareReward(b,a));
+    const rows=familyRows(key,charName).filter(r=>RaidRules.eligible(r,power)).sort((a,b)=>compareReward(b,a));
     return rows.filter((r,i)=>rows.findIndex(x=>x.diff===r.diff)===i).slice(0,2);
   }
   function man(v) { return `${(v / 10000).toFixed(1).replace(/\.0$/, '')}만`; }
@@ -994,17 +973,14 @@
     if (!selectedUser || /싱글/.test(d.diffText)) return null;
     const matches = inProgressTargets().filter(t => t.famKey === d.famKey &&
       (!d.diffKey || !normalizeDiff(t.rawRaidTitle) || normalizeDiff(t.rawRaidTitle) === d.diffKey) &&
-      t.slots.some(s => accountName(s.user) === accountName(selectedUser)));
+      t.slots.some(s => baseAccount(s.user) === baseAccount(selectedUser)));
     return matches.length === 1 ? matches[0] : null;
   }
 
-  function accountName(user) {
-    return (user || '').split('(')[0].trim();
-  }
 
   function ownCharacterNames() {
     if (!selectedUser) return [];
-    return [...new Set(characterPoolData.filter(c => accountName(c.user) === accountName(selectedUser)).map(c => c.name).filter(Boolean))];
+    return [...new Set(characterPoolData.filter(c => baseAccount(c.user) === baseAccount(selectedUser)).map(c => c.name).filter(Boolean))];
   }
 
   // 1760×990 게임 화면의 참가자 탭과 하단 카드. 번호, 직업과 아이템 레벨은 OCR에서 제외한다.
@@ -1098,11 +1074,11 @@
   }
 
   function lobbyAccountForName(name) {
-    const accounts = new Set(characterPoolData.filter(c => c.name === name).map(c => accountName(c.user)).filter(Boolean));
+    const accounts = new Set(characterPoolData.filter(c => c.name === name).map(c => baseAccount(c.user)).filter(Boolean));
     if (accounts.size !== 1) return null;
     const account = accounts.values().next().value;
     const selector = document.getElementById('userSelector');
-    const matches = Array.from(selector?.options || []).filter(option => option.value && accountName(option.value) === account);
+    const matches = Array.from(selector?.options || []).filter(option => option.value && baseAccount(option.value) === account);
     return matches.length === 1 ? matches[0].value : null;
   }
 
@@ -1339,7 +1315,7 @@
     const diffKey = rosterEntry && rosterEntry.famKey === famKey ? rosterEntry.diffKey : null;
     const targets = inProgressTargets().filter(t => t.famKey === famKey &&
       (!diffKey || normalizeDiff(t.rawRaidTitle) === diffKey));
-    const own = selectedUser ? targets.filter(t => t.slots.some(s => accountName(s.user) === accountName(selectedUser))) : [];
+    const own = selectedUser ? targets.filter(t => t.slots.some(s => baseAccount(s.user) === baseAccount(selectedUser))) : [];
     const target = own.length === 1 ? own[0] : targets.length === 1 ? targets[0] : null;
     if (!target || confirmedLobbyRosters.has(progressRunKey(target)) || document.getElementById('shareTempConfirm')) return;
     const capacity = getBlockCapacity(target.block);
@@ -1476,7 +1452,7 @@
       if (!variant || choices.includes('')) { message.textContent = '난이도와 각 자리의 캐릭터 또는 외부 인원을 선택하세요.'; return; }
       const names = choices.filter(n => n !== '-');
       const chars = names.map(n => pool.find(c => c.name === n));
-      if (!names.length || new Set(chars.map(c => accountName(c.user))).size !== names.length) {
+      if (!names.length || new Set(chars.map(c => baseAccount(c.user))).size !== names.length) {
         message.textContent = '등록 캐릭터를 한 명 이상, 사람마다 한 명씩 선택하세요.'; return;
       }
       const diffKey = normalizeDiff(variant.diff);
@@ -1485,15 +1461,15 @@
         await refreshSheets(['Raid_Status'],true);
         if (!isAdminModeActive() || selectedUser !== user || stream !== currentStream) return;
         const targets = lobbyProgressTargets(entry,diffKey);
-        const mine = targets.filter(t=>t.slots.some(slot=>accountName(slot.user)===accountName(user)));
+        const mine = targets.filter(t=>t.slots.some(slot=>baseAccount(slot.user)===baseAccount(user)));
         const target = targets.length === 1 ? targets[0] : mine.length === 1 ? mine[0] : null;
         if (targets.length && !target) {
           message.textContent = '같은 난이도의 진행중 레이드가 여러 개예요. 진행중 목록에서 명단을 수정하세요.';
           return;
         }
-        const users = new Set(chars.map(c=>accountName(c.user)));
+        const users = new Set(chars.map(c=>baseAccount(c.user)));
         if (inProgressTargets().some(t=>(!target || progressRunKey(t)!==progressRunKey(target)) &&
-          t.slots.some(slot=>users.has(accountName(slot.user))))) {
+          t.slots.some(slot=>users.has(baseAccount(slot.user))))) {
           message.textContent = '다른 진행중 레이드와 참여 인원이 겹쳐요.';
           return;
         }
@@ -1513,9 +1489,9 @@
         if (target) {
           confirmLobbyRosterForRun(target);
           const info = getRaidStatusFor(target.sheetId,target.blockIndex,target.rawRaidTitle);
-          if (info) info.actualRoster = chars;
+          if (info) { info.actualRoster = chars; recalcGoldFromStore(); }
         }
-        const me = chars.find(c => accountName(c.user) === accountName(user));
+        const me = chars.find(c => baseAccount(c.user) === baseAccount(user));
         if (me && endWatch?.famKey === entry.famKey && (!endWatch.diffKey || endWatch.diffKey === diffKey)) {
           endWatch.entry.diffKey = endWatch.diffKey = diffKey;
           endWatch.entry.diffText = variant.diff;
@@ -1671,95 +1647,9 @@
     await applyPartyToRoster(famKey, { at: Date.now(), items: [], names }, target);
   }
 
-  async function readParty(f) {
-    const text = await readRegion(f, partyRegion);
-    if (!/모집|파티/.test(text)) {
-      partyMiss++;
-      if (partyMiss >= 3 && Date.now() - lastLocateAt > PARTY_RELOCATE_MIN_MS) await locateParty(f);
-      return;
-    }
-    partyMiss = 0;
-    const targets = inProgressTargets();
-    const rosterNames = targets.flatMap(t => t.slots.map(s => s.name).concat(t.block.slots.map(s => s.name))).filter(Boolean);
-    const tokens = trimTokensToPoolNames(splitScreenOcrTokens(text.split('\n').map(t => ({ text: t, words: [] }))));
-    const items = matchScreenOcrTokens(tokens, rosterNames);
-    if (!items.length) return;
-    resolveAmbiguousByRoster(items, rosterNames);
-    if (recOn()) {
-      partyShots.push({
-        t: new Date().toLocaleTimeString('ko-KR', { hour12: false }),
-        text,
-        items: items.map(it => `${it.text} → ${it.choice === null ? '?' : it.choice === SCREEN_OCR_SKIP ? '(제외)' : it.candidates[it.choice]}`),
-        img: shot(f, partyRegion, 600)
-      });
-      if (partyShots.length > PARTY_SHOTS_MAX) partyShots.shift();
-    }
-    const names = items.filter(it => it.choice !== null && it.choice !== SCREEN_OCR_SKIP).map(it => it.candidates[it.choice]);
-    lastParty = { at: Date.now(), items, names };
-  }
-
-  // OCR이 한 글자 틀려("믕"→"몽") 비슷한 후보가 여럿이면 정해지지 않는다. 그 레이드의 참여 캐릭터/일정표 편성 안에 있는
-  // 후보가 딱 하나뿐일 때만 그쪽으로 확정한다(둘 이상이거나 하나도 없으면 그대로 두고 사람이 고른다).
-  // 읽은 글자와 가장 가까운 후보들 중에서만 고른다 - "무한대로귀용"(실제 귀욤)이 더 먼 "무한대로장마"로, "무한대로낮질"(실제 낫질)이
-  // "무한대로도륙"으로 바뀐 일(2026-11-28 기록)처럼 앞 4글자만 같은 다른 캐릭터로 정하지 않게.
-  function resolveAmbiguousByRoster(items, rosterNames) {
-    const roster = new Set(rosterNames);
-    items.forEach(it => {
-      if (it.choice !== null) return;
-      const ds = it.candidates.map(n => screenOcrEditDistance(n, it.text));
-      const best = Math.min(...ds);
-      const nearest = it.candidates.map((n, i) => ({ n, i })).filter(x => ds[x.i] === best)
-        .map(x => ({ ...x, shape: screenOcrEditDistance(x.n, it.text, true) }));
-      const bestShape = Math.min(...nearest.map(x => x.shape));
-      const hits = nearest.filter(x => x.shape === bestShape && roster.has(x.n));
-      if (hits.length === 1) it.choice = hits[0].i;
-    });
-  }
-
-  // 아이콘이 이름 앞에 붙어 "봄줄은지야기상"처럼 읽히는 경우 - 캐릭터 이름으로 끝나면 그 이름만 남긴다(긴 이름 우선).
-  // splitScreenOcrTokens는 words가 없으면 신뢰도 100으로 두므로, 정확 일치 여부만 자동 선택 기준이 된다.
-  function trimTokensToPoolNames(tokens) {
-    const names = Array.from(new Set(characterPoolData.map(c => c.name))).sort((a, b) => b.length - a.length);
-    return tokens.map(t => {
-      const clean = (t.text || '').replace(/[^0-9A-Za-z가-힣]/g, '');
-      const hit = names.find(n => n.length >= 3 && clean.length > n.length && clean.endsWith(n));
-      return hit ? { ...t, text: hit } : t;
-    });
-  }
-
-  // 화면 전체에서 "모집 상세 정보" 글자를 찾아 파티창 영역을 맞춘다(1756x1017 실측: 패널 폭 ≈ 글자 폭 4.4배,
-  // 16인 파티 4개 2줄까지 ≈ 글자 아래 26줄 높이).
-  async function locateParty(f) {
-    lastLocateAt = Date.now();
-    const { data, scale } = await readFull(f);
-    let hit = null;
-    for (const l of (data.lines || [])) {
-      if (!/모집\s*상세/.test(l.text)) continue;
-      hit = phraseBox(l, '모집상세');
-      if (hit) break;
-    }
-    if (!hit) return false;
-    const W = f.width * scale, H = f.height * scale;
-    // pw는 "모집상세" 4글자 폭이라 실측 기준("모집상세정보" 6글자)에 맞게 1.5배 해서 쓴다.
-    const pw = (hit.x1 - hit.x0) * 1.5, ph = hit.y1 - hit.y0;
-    const x0 = Math.max(0, hit.x1 - pw * 4.6), x1 = Math.min(W, hit.x1 + pw * 1.3);
-    const y0 = Math.max(0, hit.y0 - ph * 1.5), y1 = Math.min(H, hit.y1 + ph * 26);
-    partyRegion = { x: x0 / W, y: y0 / H, w: (x1 - x0) / W, h: (y1 - y0) / H };
-    try { localStorage.setItem(PARTY_REGION_KEY, JSON.stringify(partyRegion)); } catch (e) {}
-    partyMiss = 0;
-    log('파티창 위치를 다시 찾았습니다');
-    return true;
-  }
-
-  function loadPartyRegion() {
-    try { const r = JSON.parse(localStorage.getItem(PARTY_REGION_KEY)); if (r && r.w > 0) return r; } catch (e) {}
-    return { ...DEFAULT_PARTY_REGION };
-  }
-
   // 레이드 안에서 확정한 참여 인원으로 진행중 레이드 참여 캐릭터를 바꾼다(관리자 모드).
-  // 모집 파티창에서 직접 호출할 수도 있지만, 기본 경로는 레이드 시작 후 파티 목록이다.
   // 모든 이름이 정확히 일치할 때만 저장하고, 비슷한 이름이 섞이면 알리기만 한다. 규칙은 [인원 변경]과 같다.
-  async function applyPartyToRoster(famKey, party = lastParty, fixedTarget = null) {
+  async function applyPartyToRoster(famKey, party, fixedTarget = null) {
     if (!party || Date.now() - party.at > PARTY_FRESH_MS) { log('인원 자동 변경 안 함: 최근 3분 안에 읽은 파티 정보가 없음'); return; }
     if (party.items.some(it => it.choice === null)) { openPartyConfirm(famKey, null, party.items, fixedTarget); return; }
     const names = Array.from(new Set(party.names));
@@ -1782,7 +1672,7 @@
       return;
     }
 
-    const base = u => (u || '').split('(')[0].trim();
+    const base = baseAccount;
     const chars = names.map(name => {
       const c = characterPoolData.find(x => x.name === name);
       return { user: c ? c.user : '', name };
@@ -1799,7 +1689,7 @@
     });
     if (result.status !== 'success') return;
     const info = getRaidStatusFor(target.sheetId, target.blockIndex, target.rawRaidTitle);
-    if (info) info.actualRoster = chars;
+    if (info) { info.actualRoster = chars; recalcGoldFromStore(); }
     renderActiveTabContent();
     refreshOpenRaidProgressModal();
     log(`참여 캐릭터 자동 변경: ${names.join(', ')}`);
@@ -1810,7 +1700,7 @@
   // 비슷한 이름이 있어 확정하지 못하면 알림창 대신 [화면 인식] 창을 캡처 없이 바로 연다(읽은 결과를 그대로 채워서).
   // 사람이 고른 뒤 [인원 변경 창에서 확인]으로 이어지고, 저장은 거기서 확인해야만 된다. 사이트가 아직 이 기능을 모르면
   // (index.html이 예전 버전) 예전처럼 알림창으로 알린다.
-  function openPartyConfirm(famKey, reason, items = lastParty.items, fixedTarget = null) {
+  function openPartyConfirm(famKey, reason, items = [], fixedTarget = null) {
     const unsure = items.filter(it => it.choice === null).map(it => it.text).join(', ');
     log(reason ? `인원 확인 필요: ${reason}` : `비슷한 이름이 있어 확정하지 못함: ${unsure}`);
     const names = items.flatMap(it => it.candidates);
@@ -1847,15 +1737,6 @@
   function escTimeout() {
     escRequest = null;
     setStatus('게임 메뉴를 못 찾았습니다 - 본인 캐릭터로 ESC를 열고 다시 [ESC 읽기]');
-  }
-
-  function findPhrase(lines, re, phrase) {
-    for (const l of lines) {
-      if (!re.test(l.text)) continue;
-      const b = phraseBox(l, phrase);
-      if (b) return b;
-    }
-    return null;
   }
 
   // 개편된 ESC는 이름과 콘텐츠 현황이 서로 반대편에 있다.
@@ -2221,6 +2102,6 @@
     testSound: kind => notify(kind === 'warn' ? 'warn' : 'info'),
     requestEsc, requestPartyRead, downloadRec,
     // 시험용(스샷 캔버스를 바로 넣어 보기)
-    _test: { onEntryDialog, applyPartyToRoster, resolveAmbiguousByRoster, getLogs: () => logs.slice(), processFrame, readGoldSetting, readGoldHud, checkHud, startEndWatch, isWildTarget, setEndWatch: w => { endWatch = w; }, get endWatch() { return endWatch; }, setGoldWatch: w => { goldWatch = w; }, get goldWatch() { return goldWatch; }, parseDialog, judgeGold, locateParty, readParty, setLastParty: p => { lastParty = p; }, get lastParty() { return lastParty; }, get partyRegion() { return partyRegion; }, scanEsc, setManualClear, setEscRequest: r => { escRequest = r; }, get escRequest() { return escRequest; } }
+    _test: { onEntryDialog, applyPartyToRoster, getLogs: () => logs.slice(), processFrame, readGoldSetting, readGoldHud, checkHud, startEndWatch, isWildTarget, setEndWatch: w => { endWatch = w; }, get endWatch() { return endWatch; }, setGoldWatch: w => { goldWatch = w; }, get goldWatch() { return goldWatch; }, parseDialog, judgeGold, scanEsc, setManualClear, setEscRequest: r => { escRequest = r; }, get escRequest() { return escRequest; } }
   };
 })();

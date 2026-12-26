@@ -197,14 +197,15 @@
         const items = goods.map(readShopItem).filter(Boolean);
         if (items.length) shop = items;
         raids.forEach(entry=>{
-          const row = rewards.find(r=>str(r['레이드'])===entry[0] || (entry[0]==='벨가르딘' && str(r['레이드'])==='벨가'));
+          const row = rewards.find(r=>str(r['레이드'])===entry[0] || str(r['레이드'])===({'벨가르딘':'벨가','지평의 성당':'성당'}[entry[0]]));
           if (row && num(row['싱글코인'])>0) entry[1]=num(row['싱글코인']);
         });
         if(!rows.length) throw Error('시세 없음');
         prices = rows;
         const updated = config.find(r => r['키'] === '시세_최종갱신');
         document.getElementById('scUpdated').textContent = updated?.['값'] || '';
-        status.textContent = shop.every(item => rows.some(r => str(r['품목명']) === item.name))
+        const stale = config.find(r=>r['키']==='시세_갱신실패')?.['값'];
+        status.textContent = stale ? '최근 갱신 실패 품목은 이전 시세로 표시해요. '+stale : shop.every(item => rows.some(r => str(r['품목명']) === item.name))
           ? '' : '조회되지 않은 재료는 시세 미확인으로 표시해요.';
       } catch {
         status.textContent = '시세 갱신에 실패했어요. 1회 구매 수량과 필요 코인은 확인할 수 있어요.';
