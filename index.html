@@ -490,7 +490,7 @@
           <button type="button" id="poolHiddenCharsLink" onclick="openHiddenCharsModal()" class="hidden text-gray-500 hover:text-gray-300 underline decoration-dashed transition"></button>
         </span>
         <span class="flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
-          <button type="button" id="poolRefreshPerson" onclick="refreshPersonPower()" class="hidden rounded border border-cyan-800 px-2 py-1 text-cyan-300 disabled:opacity-50">전투력 일괄 갱신</button>
+          <button type="button" id="poolRefreshPerson" onclick="refreshPersonCharacters()" class="hidden rounded border border-cyan-800 px-2 py-1 text-cyan-300 disabled:opacity-50">캐릭터 일괄 갱신</button>
           <span id="poolLastSyncedLabel" class="text-[11px] text-gray-500"></span>
         </span>
       </div>
@@ -1086,7 +1086,7 @@
           <div class="bg-[#0d1117] p-3.5 rounded-xl border border-gray-800">
             <h4 class="font-bold text-xs mb-1.5 text-yellow-400">Q. 전투력은 어떻게 다시 조회하나요?</h4>
             <p class="text-xs text-gray-300 leading-relaxed">
-              캐릭터는 전투력이 높은 순으로 표시됩니다. 전투력이 미확인인 캐릭터는 맨 아래에 있으며 최소 전투력을 입력하면 숨겨집니다. 상단 강조에서 본인을 선택하고 [캐릭터 현황]에서 전투력 옆의 ↻를 누르세요. 갱신 결과에서 이전 전투력과 새 전투력을 비교할 수 있습니다. 최근 1분 안에 조회한 캐릭터는 자동 갱신 결과를 포함해 기존 조회값을 표시합니다. 캐릭터 현황 상단에서 한 사람의 본·부계 캐릭터를 한꺼번에 조회할 수 있습니다. 프로필을 불러오지 못하면 마지막으로 확인한 전투력을 유지합니다.
+              캐릭터는 전투력이 높은 순으로 표시됩니다. 전투력이 미확인인 캐릭터는 맨 아래에 있으며 최소 전투력을 입력하면 숨겨집니다. 상단 강조에서 본인을 선택하고 [캐릭터 현황]에서 전투력 옆의 ↻를 누르세요. 갱신 결과에서 이전 전투력과 새 전투력을 비교할 수 있습니다. 최근 1분 안에 조회한 캐릭터는 자동 갱신 결과를 포함해 기존 조회값을 표시합니다. 캐릭터 현황 상단에서 한 사람의 본·부계 캐릭터 목록과 전투력을 함께 갱신할 수 있습니다. 숨긴 캐릭터는 갱신 대상에서 제외됩니다. 프로필을 불러오지 못하면 마지막으로 확인한 전투력을 유지합니다.
             </p>
           </div>
           <div class="bg-[#0d1117] p-3.5 rounded-xl border border-gray-800">
@@ -1614,13 +1614,15 @@
     // 서버 락 대기(최대 20초) + 처리 시간보다 넉넉히 - 짧으면 서버는 계속 처리 중인데 클라이언트만 실패로
     // 보고 재시도해 중복 처리될 수 있다(abort()는 서버 실행을 멈추지 않는다).
     const SAVE_ACTION_TIMEOUT_MS = 60000;
+    const CHARACTER_SYNC_TIMEOUT_MS = 240000;
 
     // 요청 한 번(재시도 없이) - 응답을 기다리는 동안 오버레이를 띄우고, 성공/실패를 실제로 읽는다.
     async function fetchActionOnce(action, payload, loadingText, errorLabel) {
       if (siteConfig.maintenanceMode) return {status:'error',code:'MAINTENANCE',message:'점검 중에는 저장할 수 없습니다.'};
       showSavingOverlay(loadingText);
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), SAVE_ACTION_TIMEOUT_MS);
+      const timeoutMs = action === 'syncPersonCharacters' ? CHARACTER_SYNC_TIMEOUT_MS : SAVE_ACTION_TIMEOUT_MS;
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
       try {
         const res = await fetch(APPS_SCRIPT_WEB_APP_URL, {
           method: 'POST',
@@ -2695,8 +2697,8 @@
       const person = powerRefreshPerson();
       button.classList.toggle('hidden', !person || !raidCharsReady);
       button.disabled = !!powerRefreshProgress;
-      button.textContent = powerRefreshProgress || '전투력 일괄 갱신';
-      button.title = person ? person + '의 본·부계 및 숨긴 캐릭터 모두 조회' : '';
+      button.textContent = powerRefreshProgress || '캐릭터 일괄 갱신';
+      button.title = person ? person + '의 본·부계 캐릭터 목록과 전투력 갱신 · 숨긴 캐릭터 제외' : '';
     }
 
     function formatPowerResult(name, result, previous) {
@@ -2730,73 +2732,62 @@
       raidChars.set(name, row);
     }
 
-    async function runPowerRefresh(chars, heading) {
-      if (powerRefreshProgress || !raidCharsReady) return;
-      const lines = [];
-      let stopReason = '';
-      let reused = 0;
-      try {
-        for (let i = 0; i < chars.length; i++) {
-          const c = chars[i];
-          if (!canActAsUser(c.user)) {
-            stopReason = '조회 대상이 바뀌어 중단했어요.';
-            break;
-          }
-          const count = ' (' + (i + 1) + '/' + chars.length + ')';
-          const task = '전투력 확인 중' + count;
-          powerRefreshProgress = task;
-          syncPowerRefreshButton();
-
-          const request = () => fetchActionOnce('refreshPower', {charName: c.name}, task, '전투력 조회');
-          let result = await request();
-          if (result.code === 'LOCK_BUSY') result = await request();
-          if (result.status !== 'success') {
-            stopReason = result.message || '조회하지 못했어요.';
-            break;
-          }
-
-          const previous = rawPower(c.name);
-          applyPowerRefresh(c.name, result);
-          lines.push(formatPowerResult(c.name, result, previous));
-          if (result.cached) reused++;
-          if (result.stop && i + 1 < chars.length) {
-            stopReason = 'API 응답 상태로 남은 조회를 중단했어요.';
-            break;
-          }
-        }
-      } finally {
-        powerRefreshProgress = '';
-        renderRaidStatusDependents();
-        syncPowerRefreshButton();
-      }
-      const when = new Date().toLocaleString('ko-KR', {timeZone:'Asia/Seoul'});
-      const summary = '조회 확인 ' + lines.length + '/' + chars.length + '명' +
-        (reused ? ' · 최근 조회값 ' + reused + '명' : '') + ' · ' + when;
-      if (stopReason) {
-        const remaining = chars.slice(lines.length).map(c => c.name);
-        lines.push('', stopReason);
-        if (remaining.length) lines.push('미조회 · ' + remaining.join(', '));
-      }
-      await customAlert([summary, ...lines].join('\n'), heading);
-    }
-
     async function refreshCharacterPower(name) {
       const c = characterPoolData.find(x => x.name === name);
-      if (!c || !canActAsUser(c.user) || powerRefreshProgress) return;
+      if (!c || hiddenCharNames.has(name) || !canActAsUser(c.user) || powerRefreshProgress) return;
       if (!raidCharsReady) return customAlert('전투력 정보를 다시 불러와 주세요.');
       if (baseAccount(c.user) !== selectedUser) markAdminAction();
-      return runPowerRefresh([c], '전투력 갱신');
+      powerRefreshProgress = '전투력 확인 중…';
+      syncPowerRefreshButton();
+      try {
+        const previous = rawPower(name);
+        const result = await saveAction('refreshPower', {charName:name}, {
+          loadingText:powerRefreshProgress, errorLabel:'전투력 조회', keepInputOnFail:true
+        });
+        if (result.status !== 'success') return;
+        applyPowerRefresh(name, result);
+        renderRaidStatusDependents();
+        await customAlert(formatPowerResult(name, result, previous), '전투력 갱신');
+      } finally {
+        powerRefreshProgress = '';
+        syncPowerRefreshButton();
+      }
     }
 
-    async function refreshPersonPower() {
+    async function refreshPersonCharacters() {
       const person = powerRefreshPerson();
       if (!person || powerRefreshProgress || !raidCharsReady) return;
-      const chars = characterPoolData.filter(c => baseAccount(c.user) === person).sort(byPower);
-      if (!chars.length) return;
-      if (!await customConfirm(person + '의 본·부계 및 숨긴 캐릭터 ' + chars.length + '명을 조회할까요?', '전투력 일괄 갱신')) return;
-      if (person !== powerRefreshPerson()) return;
+      const title = person + ' 캐릭터 갱신';
+      if (!await customConfirm('본·부계의 캐릭터 목록과 전투력을 다시 조회할까요? 숨긴 캐릭터는 제외됩니다.', title)) return;
+      if (person !== powerRefreshPerson() || powerRefreshProgress) return;
       if (person !== selectedUser) markAdminAction();
-      return runPowerRefresh(chars, person + ' 전투력 일괄 갱신');
+      powerRefreshProgress = '캐릭터 갱신 중…';
+      syncPowerRefreshButton();
+      try {
+        const result = await saveAction('syncPersonCharacters', {person}, {
+          loadingText:powerRefreshProgress, errorLabel:'캐릭터 갱신', keepInputOnFail:true
+        });
+        if (result.status !== 'success') return;
+        await refreshSheets(['Character_Pool', 'Raid_Characters', 'Hidden_Characters'], true);
+        const {pool, power} = result;
+        const levels = pool.characters || [];
+        const lines = [pool.message || '캐릭터 목록 ' + levels.length + '명 확인'];
+        for (const account of pool.failedAccounts || []) lines.push(account.label + ' · ' + account.reason);
+        const fmtLevel = n => Number(n).toLocaleString('ko-KR', {minimumFractionDigits:2, maximumFractionDigits:2});
+        for (const c of levels) {
+          if (!c.previousLevel) lines.push(c.name + ' · 새로 등록 · Lv. ' + fmtLevel(c.level));
+          else if (c.previousLevel !== c.level)
+            lines.push(c.name + ' · Lv. ' + fmtLevel(c.previousLevel) + ' → ' + fmtLevel(c.level));
+        }
+        lines.push('', '전투력 ' + power.items.length + '명 조회');
+        for (const item of power.items) lines.push(formatPowerResult(item.name, item, 0));
+        if (power.message) lines.push(power.message);
+        if (power.remaining.length) lines.push('미조회 · ' + power.remaining.join(', '));
+        await customAlert(lines.join('\n'), title);
+      } finally {
+        powerRefreshProgress = '';
+        syncPowerRefreshButton();
+      }
     }
 
     async function changeRaidChar(name,field,choice) {
