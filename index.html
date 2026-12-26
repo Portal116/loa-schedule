@@ -1086,7 +1086,7 @@
           <div class="bg-[#0d1117] p-3.5 rounded-xl border border-gray-800">
             <h4 class="font-bold text-xs mb-1.5 text-yellow-400">Q. 전투력은 어떻게 다시 조회하나요?</h4>
             <p class="text-xs text-gray-300 leading-relaxed">
-              캐릭터는 전투력이 높은 순으로 표시됩니다. 전투력이 미확인인 캐릭터는 맨 아래에 있으며 최소 전투력을 입력하면 숨겨집니다. 상단 강조에서 본인을 선택하고 [캐릭터 현황]에서 전투력 옆의 ↻를 누르세요. 갱신 결과에서 이전 전투력과 새 전투력을 비교할 수 있습니다. 캐릭터 현황 상단에서 한 사람의 본·부계 캐릭터를 한꺼번에 조회할 수 있습니다. 프로필을 불러오지 못하면 마지막으로 확인한 전투력을 유지합니다.
+              캐릭터는 전투력이 높은 순으로 표시됩니다. 전투력이 미확인인 캐릭터는 맨 아래에 있으며 최소 전투력을 입력하면 숨겨집니다. 상단 강조에서 본인을 선택하고 [캐릭터 현황]에서 전투력 옆의 ↻를 누르세요. 갱신 결과에서 이전 전투력과 새 전투력을 비교할 수 있습니다. 최근 1분 안에 조회한 캐릭터는 자동 갱신 결과를 포함해 기존 조회값을 표시합니다. 캐릭터 현황 상단에서 한 사람의 본·부계 캐릭터를 한꺼번에 조회할 수 있습니다. 프로필을 불러오지 못하면 마지막으로 확인한 전투력을 유지합니다.
             </p>
           </div>
           <div class="bg-[#0d1117] p-3.5 rounded-xl border border-gray-800">
@@ -2708,6 +2708,12 @@
       const change = old && delta ? ' (' + (delta > 0 ? '+' : '') + fmt(delta) + ')' : '';
       const target = result.plannedCleared ? ' · 목표 ' + fmt(result.plannedBefore) + ' 달성·해제'
         : result.plannedPower ? ' · 예상 ' + fmt(result.plannedPower) + ' 유지' : '';
+      if (result.cached) {
+        const state = result.state && result.state !== '정상' ? ' · ' + result.state : '';
+        const time = result.at ? new Date(result.at).toLocaleTimeString('ko-KR', {timeZone:'Asia/Seoul'}) : '';
+        return name + ' · 최근 조회값 ' + (current ? fmt(current) : '미확인') +
+          (time ? ' · ' + time : '') + state + target;
+      }
       if (result.state !== '정상')
         return name + ' · ' + result.state + (current ? ' · 기존 ' + fmt(current) + ' 유지' : '') + target;
       return name + ' · ' + (old ? fmt(old) : '미확인') + ' → ' + fmt(current) + change + target;
@@ -2728,6 +2734,7 @@
       if (powerRefreshProgress || !raidCharsReady) return;
       const lines = [];
       let stopReason = '';
+      let reused = 0;
       try {
         for (let i = 0; i < chars.length; i++) {
           const c = chars[i];
@@ -2740,19 +2747,8 @@
           powerRefreshProgress = task;
           syncPowerRefreshButton();
 
-          const request = () => fetchActionOnce('refreshPower', {charName: c.name, force: true}, task, '전투력 조회');
+          const request = () => fetchActionOnce('refreshPower', {charName: c.name}, task, '전투력 조회');
           let result = await request();
-          if (result.code === 'POWER_RATE_LIMIT' && chars.length > 1) {
-            const wait = Math.min(60000, Math.max(1000, Number(result.retryAfterMs) || 60000));
-            powerRefreshProgress = '다음 조회 대기' + count;
-            syncPowerRefreshButton();
-            await new Promise(resolve => setTimeout(resolve, wait + 250));
-            if (!canActAsUser(c.user)) {
-              stopReason = '조회 대상이 바뀌어 중단했어요.';
-              break;
-            }
-            result = await request();
-          }
           if (result.code === 'LOCK_BUSY') result = await request();
           if (result.status !== 'success') {
             stopReason = result.message || '조회하지 못했어요.';
@@ -2762,6 +2758,7 @@
           const previous = rawPower(c.name);
           applyPowerRefresh(c.name, result);
           lines.push(formatPowerResult(c.name, result, previous));
+          if (result.cached) reused++;
           if (result.stop && i + 1 < chars.length) {
             stopReason = 'API 응답 상태로 남은 조회를 중단했어요.';
             break;
@@ -2773,7 +2770,8 @@
         syncPowerRefreshButton();
       }
       const when = new Date().toLocaleString('ko-KR', {timeZone:'Asia/Seoul'});
-      const summary = '조회 결과 ' + lines.length + '/' + chars.length + '명 · ' + when;
+      const summary = '조회 확인 ' + lines.length + '/' + chars.length + '명' +
+        (reused ? ' · 최근 조회값 ' + reused + '명' : '') + ' · ' + when;
       if (stopReason) {
         const remaining = chars.slice(lines.length).map(c => c.name);
         lines.push('', stopReason);
