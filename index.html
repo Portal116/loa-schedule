@@ -1554,8 +1554,7 @@
       }
     }
 
-    // 시트를 바꾸는 요청 동안 savingOverlay로 화면 조작을 막는다. depth 카운터로 연달아 이어지는
-    // saveAction(예: 완료 처리 -> 다음 레이드 시작)도 오버레이 깜빡임 없이 하나로 묶는다.
+    // 시트를 바꾸는 요청 동안 savingOverlay로 화면 조작을 막는다.
     let savingOverlayDepth = 0;
     function showSavingOverlay(text) {
       savingOverlayDepth++;
@@ -1605,17 +1604,10 @@
       }
     }
 
-    // 시트를 바꾸는 요청 전용 - 호출부는 성공했을 때만 화면에 반영하면 되고, 실패 처리는 여기서 공통으로 한다:
-    //  - LOCK_BUSY는 서버가 처리 시작 전에 거절한 것이라 자동으로 한 번 더 시도한다(중복 위험 없음).
-    //  - 그래도 실패하면 keepInputOnFail 액션은 알림만 띄워 입력을 유지하고, 그 외는 강제 새로고침해
-    //    응답 유실로 서버와 어긋난 화면을 남기지 않는다.
+    // 저장 동작은 한 번만 전송한다. 실패하면 입력을 유지하거나 최신 화면을 다시 불러온다.
     async function saveAction(action, payload, opts) {
       opts = opts || {};
-      let result = await fetchActionOnce(action, payload, opts.loadingText, opts.errorLabel);
-
-      if (result.status !== 'success' && result.code === 'LOCK_BUSY') {
-        result = await fetchActionOnce(action, payload, '다른 작업이 끝나길 기다리는 중...', opts.errorLabel);
-      }
+      const result = await fetchActionOnce(action, payload, opts.loadingText, opts.errorLabel);
 
       if (result.status !== 'success') {
         if (opts.keepInputOnFail) {
@@ -3529,6 +3521,10 @@
       });
       if (result.status !== 'success') return;
 
+      acceptRaidStart_(sheetId, blockIndex, rawRaidTitle, displayTitle, result);
+    }
+
+    function acceptRaidStart_(sheetId, blockIndex, rawRaidTitle, displayTitle, result) {
       raidStatusData = raidStatusData.filter(s =>
         !(s.sheetId === sheetId && s.blockIndex === blockIndex && s.rawRaidTitle === rawRaidTitle)
       );
@@ -4202,8 +4198,8 @@
     const MIN_RAID_DURATION_MS = 300 * 1000;
 
     // 실제 완료 처리(검증/확인 이후). 이걸로 모든 블록이 완료되면 서버가 조기 리셋하므로 Raid_Status/Config를 다시 받는다.
-    async function doCompleteRaidBlock(sheetId, blockIndex, rawRaidTitle) {
-      const result = await saveAction('completeRaidProgress', { sheetId, blockIndex, rawRaidTitle, user: selectedUser }, {
+    async function doCompleteRaidBlock(sheetId, blockIndex, rawRaidTitle, next) {
+      const result = await saveAction('completeRaidProgress', { sheetId, blockIndex, rawRaidTitle, user: selectedUser, next }, {
         errorLabel: '레이드 완료 처리',
         loadingText: '레이드 완료 처리 중...'
       });
@@ -4220,6 +4216,7 @@
 
       // 서버가 완료 처리 때 Wild_Clears에 V/W를 남기므로 같이 받는다(안 받으면 잠깐 "미완료"로 보인다).
       await refreshSheets(['Raid_Status', 'Config', 'Wild_Clears', 'Raid_Characters'], true);
+      return result;
     }
 
     // '완료 처리' 버튼 - 누른 시점에 Raid_Status를 다시 받아 아직 진행중인지/시작한 지 얼마나 됐는지부터 확인한다.
@@ -4258,15 +4255,11 @@
 
       closeRaidProgressModal();
 
-      // 완료 -> 다음 레이드 진행 동안 오버레이가 껐다 켜지며 깜빡이지 않게 바깥에서 한 번 더 감싼다.
-      showSavingOverlay('레이드 완료 처리 중...');
-      try {
-        await doCompleteRaidBlock(sheetId, blockIndex, rawRaidTitle);
-        if (choice === 'extra') {
-          await startRaidBlock(sheetId, blockIndex + 1, nextBlock.rawTitle, nextBlock.title);
-        }
-      } finally {
-        hideSavingOverlay();
+      const next = choice === 'extra' && nextBlock
+        ? { blockIndex: blockIndex + 1, rawRaidTitle: nextBlock.rawTitle } : undefined;
+      const result = await doCompleteRaidBlock(sheetId, blockIndex, rawRaidTitle, next);
+      if (result?.nextProgress && next) {
+        acceptRaidStart_(sheetId, next.blockIndex, next.rawRaidTitle, nextBlock.title, result.nextProgress);
       }
     }
 
@@ -4792,7 +4785,7 @@
       const ok = await customConfirm(`'${name}' 캐릭터를 캐릭터 현황과 레이드 골드표 선택 목록에서 숨길까요?\n골드/숙제 체크 기록은 그대로 남고, "숨긴 캐릭터" 목록에서 언제든 다시 보이게 할 수 있어요.`, '캐릭터 숨기기');
       if (!ok) return;
 
-      const result = await saveAction('toggleHiddenCharacter', { charName: name }, {
+      const result = await saveAction('toggleHiddenCharacter', { charName: name, hidden: true }, {
         errorLabel: '캐릭터 숨기기'
       });
       if (result.status !== 'success') return;
@@ -4808,7 +4801,7 @@
       const isMe = !c || !!(selectedUser && baseAccount(c.user) === selectedUser);
       if (!isMe) markAdminAction();
 
-      const result = await saveAction('toggleHiddenCharacter', { charName: name }, {
+      const result = await saveAction('toggleHiddenCharacter', { charName: name, hidden: false }, {
         errorLabel: '캐릭터 숨김 해제'
       });
       if (result.status !== 'success') return;
@@ -6340,7 +6333,8 @@
         raidName: abbrName,
         diff: abbrDiff,
         requestedBy: selectedUser,
-        characters: chars
+        characters: chars,
+        startNow: addBlockTargetSheet === TEMP_RAID_SHEET_ID_JS
       }, { errorLabel: '블록 추가', loadingText: '레이드 블록 추가 중...', keepInputOnFail: true });
 
       if (result.status !== 'success') {
@@ -6366,13 +6360,8 @@
         await refreshSheets([sheetId], true);
       }
 
-      // 임시 레이드는 탭이 따로 없다 - 추가 즉시 진행중으로 표시하고 진행 모달을 바로 연다.
       if (sheetId === TEMP_RAID_SHEET_ID_JS) {
-        const blocks = (sheetsDataStore[sheetId] && sheetsDataStore[sheetId].blocks) || [];
-        const newBlock = blocks[blocks.length - 1];
-        if (newBlock) {
-          await startRaidBlock(sheetId, blocks.length - 1, newBlock.rawTitle, sanitizeTitle(newBlock.rawTitle));
-        }
+        acceptRaidStart_(sheetId, result.blockIndex, result.rawRaidTitle, sanitizeTitle(result.rawRaidTitle), result);
         return;
       }
 
