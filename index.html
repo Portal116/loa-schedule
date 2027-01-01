@@ -6107,7 +6107,18 @@
       // 어느 조든 한 사람(본/부 계정 포함)당 최대 1명(toggleAddBlockChar). 그 외에는 자유 선택이라 조원이 아닌 유저도
       // 넣을 수 있고 일부만 골라도 된다(겹치는 인원은 진행중 중복 검사가 막는다). 새 유저는 그 조 인원에 합류한다.
       const basePool = characterPoolData.filter(c => !hiddenCharNames.has(c.name));
-      const cands = basePool.sort(byPower).map(c => ({ c, powerWarn:powerWarning(c,row) }));
+      const family = getRaidFamilyKey(name);
+      const cands = basePool.sort(byPower).map(c => {
+        const existing = family ? findFamilyInstance(c.name, family, null) : null;
+        let assignment = '';
+        if (existing) {
+          const existingRaid = getBlockRaidRow(existing.raidTitle);
+          const shortName = RAID_SHORT_NAME[family] || name;
+          const { abbrDiff } = getAbbrRaidTitleParts(existingRaid?.name || name, existingRaid?.diff);
+          assignment = [shortName, abbrDiff, '편성됨'].filter(Boolean).join(' ');
+        }
+        return { c, powerWarn: powerWarning(c, row), assignment };
+      });
       window.__addBlockAllCands = cands;
 
       addBlockSelectedChars = new Set();
@@ -6181,6 +6192,7 @@
                 <div class="text-sm font-bold text-white flex items-center flex-wrap gap-x-2">
                   <span>${c.name}</span>
                   ${x.powerWarn ? '<span class="text-xs text-amber-400">'+x.powerWarn+'</span>' : ''}
+                  ${x.assignment ? `<span class="text-xs text-blue-300">${escapeHtml(x.assignment)}</span>` : ''}
                 </div>
               </div>
             </div>
