@@ -10,25 +10,6 @@
 
   <script src="loa-web.js?v=1"></script>
 
-  <!-- 시트 요청을 Tailwind 실행/DOMContentLoaded 전에 미리 시작한다. 아래 시트 목록은 SHEET_CONFIG와 함께 관리할 것. -->
-  <script>
-    window.__BOOT = (function () {
-      const ID = '1dDM5LoLM75hhojd8p1vA-095J-HcOgFQPTQiaErXHi0';
-      const bust = Date.now();
-      const names = ['Main_8Man', 'Sub_Group1', 'Sub_Group2', 'Sub_Group3', 'Sub_Group4',
-                     'Character_Pool', 'Attendance', 'Raid_Info', 'Config', 'Raid_Status'];
-      const map = {};
-      // 조 시트(Main_8Man/Sub_GroupN/Temp_Raid)는 블록 구조라 headers=1을 붙이면 안 되고, 나머지 시트는 붙여야 한다
-      // (안 붙이면 gviz가 값 종류가 적은 열을 보고 데이터 행 여러 개를 헤더로 오인식한다).
-      const isScheduleSheetName = n => n === 'Main_8Man' || n.indexOf('Sub_Group') === 0;
-      names.forEach(n => {
-        const url = LoaWeb.sheetCsvUrl(ID, n, {header: !isScheduleSheetName(n), bust});
-        map[n] = fetch(url).then(r => r.text()).catch(() => null);
-      });
-      return { bust: bust, map: map };
-    })();
-  </script>
-
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
   <script defer src="https://unpkg.com/lucide@0.552.0/dist/umd/lucide.min.js"></script>
@@ -212,7 +193,7 @@
   </style>
 </head>
 <body class="min-h-screen pb-16">
-  <header class="border-b border-gray-800 bg-[#161b22]/90 sticky top-0 z-50 backdrop-blur">
+  <header id="dashboardHeader" class="hidden border-b border-gray-800 bg-[#161b22]/90 sticky top-0 z-50 backdrop-blur">
     <div class="max-w-7xl mx-auto px-3 sm:px-4 py-3 flex flex-wrap items-center justify-between gap-2 sm:gap-4">
       <div class="flex items-center flex-wrap gap-2 sm:gap-3 min-w-0">
         <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -309,15 +290,15 @@
     </div>
   </div>
 
-  <!-- 점검 화면. 운영과 같은 코드지만 dev는 fetchSheetData에서 항상 건너뛴다(위 배너로만 알림) -
-       dev에서 고쳐 그대로 승격할 수 있게 코드는 동일하게 유지한다. -->
+  <!-- 점검 안내와 관리자 인증 진입점 -->
   <div id="maintenanceScreen" class="hidden max-w-xl mx-auto mt-20 px-4 text-center">
     <i data-lucide="alert-triangle" class="w-10 h-10 text-amber-400 mx-auto mb-4"></i>
     <h2 class="text-lg font-bold text-white mb-2">점검 중입니다</h2>
     <p id="maintenanceScreenText" class="text-sm text-gray-400 leading-relaxed"></p>
+    <button type="button" onclick="tryEnableAdminMode()" class="mt-4 rounded-lg border border-gray-700 px-3 py-2 text-xs text-gray-300 hover:text-white">관리자 인증</button>
   </div>
 
-  <main id="mainContent" class="max-w-7xl mx-auto px-3 sm:px-4 mt-6">
+  <main id="mainContent" class="hidden max-w-7xl mx-auto px-3 sm:px-4 mt-6">
     <!-- 1. 일정표 뷰 -->
     <div id="sectionSchedule">
       <!-- 다른 탭 필터 줄과 같은 card-bg 박스로 감싸 탭 전환 시 콘텐츠 시작 위치가 흔들리지 않게 한다 -->
@@ -1595,7 +1576,7 @@
         const res = await fetch(APPS_SCRIPT_WEB_APP_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify(Object.assign({ action }, payload))
+          body: JSON.stringify({ action, adminSession: adminSessionToken, ...payload })
         });
         return await res.json();
       } catch (err) {
@@ -1628,7 +1609,7 @@
 
     // 요청 한 번(재시도 없이) - 응답을 기다리는 동안 오버레이를 띄우고, 성공/실패를 실제로 읽는다.
     async function fetchActionOnce(action, payload, loadingText, errorLabel) {
-      if (siteConfig.maintenanceMode) return {status:'error',code:'MAINTENANCE',message:'점검 중에는 저장할 수 없습니다.'};
+      if (siteConfig.maintenanceMode && !canOpenMaintenance()) return {status:'error',code:'MAINTENANCE',message:'점검 중에는 저장할 수 없습니다.'};
       showSavingOverlay(loadingText);
       const controller = new AbortController();
       const timeoutMs = action === 'syncPersonCharacters' ? CHARACTER_SYNC_TIMEOUT_MS : SAVE_ACTION_TIMEOUT_MS;
@@ -1637,7 +1618,7 @@
         const res = await fetch(APPS_SCRIPT_WEB_APP_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify(Object.assign({ action }, payload)),
+          body: JSON.stringify({ action, adminSession: adminSessionToken, ...payload }),
           signal: controller.signal
         });
         return await res.json();
@@ -1849,11 +1830,17 @@
     const FEAST_PEOPLE = ['은지', '안녕'];
 
     // ─── 관리자모드 ─────────────────────────────────
-    // "본인만" 체크를 우회해 남의 것도 조작할 수 있게 하는 숨겨진 모드(서버 인증 없음 - 화면에서만 판정).
+    // 관리자 인증 세션은 탭에 보관하고, 서버에서 점검 중 조회·저장 권한을 확인한다.
     // 키보드 조합으로만 켜고 끈다(켜기: Ctrl+Shift+Alt+넘버패드+, 끄기: Ctrl+Shift+Alt+넘버패드-).
     const ADMIN_MODE_IDLE_MS = 60 * 60 * 1000; // 마지막 관리자 동작 기준 1시간 유휴 만료(연속 레이드 중 풀리지 않게)
-    let adminModeOn = localStorage.getItem('loa_admin_mode') === '1';
-    let adminModeLastActionAt = parseInt(localStorage.getItem('loa_admin_mode_last_action') || '0', 10) || 0;
+    let adminSessionToken = sessionStorage.getItem('loa_admin_session') || '';
+    let adminModeOn = !!adminSessionToken;
+    let adminModeLastActionAt = Number(sessionStorage.getItem('loa_admin_mode_last_action')) || 0;
+    let maintenanceAuthorized = false;
+
+    function canOpenMaintenance() {
+      return maintenanceAuthorized && isAdminModeActive();
+    }
 
     // 지금 관리자 권한으로 조작 가능한지. 켜져 있어도 유휴 시간이 지났으면 자동 만료(꺼짐) 처리한다.
     function isAdminModeActive() {
@@ -1876,38 +1863,53 @@
       adminModeOn = on;
       if (on) {
         adminModeLastActionAt = Date.now();
-        localStorage.setItem('loa_admin_mode', '1');
-        localStorage.setItem('loa_admin_mode_last_action', String(adminModeLastActionAt));
+        sessionStorage.setItem('loa_admin_session', adminSessionToken);
+        sessionStorage.setItem('loa_admin_mode_last_action', String(adminModeLastActionAt));
       } else {
-        localStorage.removeItem('loa_admin_mode');
-        localStorage.removeItem('loa_admin_mode_last_action');
+        const previous = adminSessionToken;
+        adminSessionToken = '';
+        maintenanceAuthorized = false;
+        sessionStorage.removeItem('loa_admin_session');
+        sessionStorage.removeItem('loa_admin_mode_last_action');
+        if (previous) void postActionRead('endAdminSession', { adminSession: previous });
       }
     }
 
     // 관리자 권한으로 실제 조작했을 때만 호출 - 켜두고 보기만 하는 건 유휴 타이머를 안 늘린다.
     function markAdminAction() {
       adminModeLastActionAt = Date.now();
-      localStorage.setItem('loa_admin_mode_last_action', String(adminModeLastActionAt));
+      sessionStorage.setItem('loa_admin_mode_last_action', String(adminModeLastActionAt));
     }
 
     async function tryEnableAdminMode() {
-      const pw = await customPrompt('관리자 비밀번호를 입력하세요.', '', '관리자모드');
+      if (!document.getElementById('customPromptModal').classList.contains('hidden')) return;
+      const pw = await customPrompt('관리자 비밀번호를 입력하세요.', '', '관리자모드', 'password');
       if (pw === null || pw === '') return;
       const result = await postActionRead('verifyAdminPassword', { password: pw }, '관리자모드 인증');
-      if (result && result.valid) {
+      if (result.valid && result.adminSession) {
+        if (adminSessionToken) setAdminMode(false);
+        adminSessionToken = result.adminSession;
         setAdminMode(true);
+        if (siteConfig.maintenanceMode) {
+          await fetchSheetData();
+          return;
+        }
         customAlert('관리자모드가 켜졌습니다.');
         renderActiveTabContent();
         if (currentMainView === 'pool') renderPoolView();
         refreshOpenRaidProgressModal(); // 이미 열려있던 진행중 모달의 명단(참여상태 토글 등)도 즉시 반영
       } else {
-        customAlert('비밀번호가 올바르지 않습니다.');
+        customAlert(result.message || '비밀번호가 올바르지 않습니다.');
       }
     }
 
     function disableAdminMode() {
       if (!adminModeOn) return;
       setAdminMode(false);
+      if (siteConfig.maintenanceMode) {
+        renderMaintenanceScreen();
+        return;
+      }
       customAlert('관리자모드가 꺼졌습니다.');
       renderActiveTabContent();
       if (currentMainView === 'pool') renderPoolView();
@@ -1984,9 +1986,16 @@
     let displayedWeek = raidWeek(), lastCharacterPoll = 0;
     async function pollRaidStatusAndVersion() {
       if (displayedWeek !== raidWeek()) { location.reload(); return; }
-      if (!IS_DEV && siteConfig.maintenanceMode) {
-        const config = await fetchSheetCsv('Config',Date.now()).catch(()=>null);
-        if (config?.some(r=>r[0]==='점검모드' && String(r[1]).toUpperCase()==='FALSE')) location.reload();
+      const bust = Date.now();
+      const wasMaintenance = siteConfig.maintenanceMode;
+      const configRows = await fetchAccessConfig(bust);
+      if (!configRows) return;
+      if (wasMaintenance && !siteConfig.maintenanceMode) {
+        await fetchSheetData();
+        return;
+      }
+      if (siteConfig.maintenanceMode && !canOpenMaintenance()) {
+        renderMaintenanceScreen();
         return;
       }
       if (Date.now()-lastCharacterPoll > 60000) {
@@ -2002,12 +2011,11 @@
         }
       }
 
-      const bust = Date.now();
-      const [statusRows, configRows, wildClearsRows] = await Promise.all([
+      const [statusRows, wildClearsRows] = await Promise.all([
         fetchSheetCsv('Raid_Status', bust).catch(() => null),
-        fetchSheetCsv('Config', bust).catch(() => null),
         fetchSheetCsv('Wild_Clears', bust).catch(() => null)
       ]);
+      if (siteConfig.maintenanceMode && !canOpenMaintenance()) return;
 
       // 완료 처리 직후 Raid_Status만 바뀌고 Wild_Clears는 아직인 순간이 있어 같이 받는다
       // (편성 잠금은 풀렸는데 완료 체크는 안 된 것처럼 잠깐 보이는 걸 막음).
@@ -2045,8 +2053,7 @@
         const raw = JSON.stringify(configRows);
         if (raw !== lastConfigRaw) {
           lastConfigRaw = raw;
-          parseSiteConfig(configRows);
-          if (!IS_DEV && siteConfig.maintenanceMode) { location.reload(); return; }
+          renderMaintenanceBanner();
           renderRaidStatusDependents();
           maybeForceReloadOnVersionMismatch();
         }
@@ -2244,28 +2251,46 @@
       if (view === 'schedule') refreshSheets(getScheduleRefreshTargets());
     }
 
-    // 시트 CSV 하나를 받아 파싱까지 끝낸다(실패 시 null). <head>에서 미리 띄워둔 요청이 있으면 한 번만 쓰고 버린다.
+    async function fetchAccessConfig(bust) {
+      const rows = await fetchSheetCsv('Config', bust).catch(() => null);
+      if (!rows?.some(row => String(row[0] || '').trim() === '점검모드' && /^(true|false)$/i.test(String(row[1]).trim()))) return null;
+      parseSiteConfig(rows);
+      if (siteConfig.maintenanceMode && isAdminModeActive()) {
+        const token = adminSessionToken;
+        const result = await postActionRead('checkAdminSession', {});
+        if (token !== adminSessionToken) return rows;
+        maintenanceAuthorized = result.valid === true;
+        if (result.status === 'success' && !maintenanceAuthorized) setAdminMode(false);
+      } else {
+        maintenanceAuthorized = false;
+      }
+      return rows;
+    }
+
+    // 점검 중 운영 데이터는 인증된 요청으로만 가져온다. Config는 점검 안내와 상태 확인에 사용한다.
     async function fetchSheetCsv(sheetName, bust) {
-      let text;
-      const boot = window.__BOOT;
-      if (boot && boot.map && boot.map[sheetName]) {
-        text = await boot.map[sheetName];
-        delete boot.map[sheetName];
-      }
-      if (text === undefined || text === null) {
-        // 조 시트는 고정 헤더 없는 블록 구조라 headers=1을 붙이지 않는다(<head>의 사전 요청 주석 참고).
-        const isScheduleSheet = SHEET_CONFIG.some(cfg => cfg.id === sheetName);
-        const url = LoaWeb.sheetCsvUrl(SPREADSHEET_ID, sheetName, {header: !isScheduleSheet, bust});
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-        try {
-          const res = await fetch(url, { signal: controller.signal });
-          text = await res.text();
-        } finally {
-          clearTimeout(timeoutId);
+      if (sheetName !== 'Config' && siteConfig.maintenanceMode) {
+        if (!canOpenMaintenance()) return null;
+        const token = adminSessionToken;
+        const result = await postActionRead('getMaintenanceSheet', { sheetName }, '점검 중 조회');
+        if (token !== adminSessionToken) return null;
+        if (result.code === 'ADMIN_SESSION_EXPIRED') {
+          setAdminMode(false);
+          renderMaintenanceScreen();
         }
+        return result.rows || null;
       }
-      return Papa.parse(text, { skipEmptyLines: false }).data;
+      const isScheduleSheet = SHEET_CONFIG.some(cfg => cfg.id === sheetName);
+      const url = LoaWeb.sheetCsvUrl(SPREADSHEET_ID, sheetName, {header: !isScheduleSheet, bust});
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+      try {
+        const res = await fetch(url, { signal: controller.signal });
+        if (!res.ok) return null;
+        return Papa.parse(await res.text(), { skipEmptyLines: false }).data;
+      } finally {
+        clearTimeout(timeoutId);
+      }
     }
 
     function setRefreshSpinning(on) {
@@ -2514,11 +2539,16 @@
       try {
         // 서로 의존하지 않는 시트는 병렬로 받되, 일정 시트는 Config '서브그룹_목록'을 파싱해야 이름을 알 수 있어 2단계로 받는다.
         const bust = Date.now();
-        const [poolRows, attRows, raidRows, configRows, statusRows, memberRows, hiddenRows, wildRows, rcRows] = await Promise.all([
+        const configRows = await fetchAccessConfig(bust);
+        if (!configRows) throw new Error('운영 설정을 불러오지 못했습니다.');
+        if (siteConfig.maintenanceMode && !canOpenMaintenance()) {
+          renderMaintenanceScreen();
+          return;
+        }
+        const [poolRows, attRows, raidRows, statusRows, memberRows, hiddenRows, wildRows, rcRows] = await Promise.all([
           fetchSheetCsv('Character_Pool', bust),
           fetchSheetCsv('Attendance', bust).catch(() => null),
           fetchSheetCsv('Raid_Info', bust).catch(() => null),
-          fetchSheetCsv('Config', bust).catch(() => null),
           fetchSheetCsv('Raid_Status', bust).catch(() => null),
           fetchSheetCsv('Members', bust).catch(() => null),
           fetchSheetCsv('Hidden_Characters', bust).catch(() => null),
@@ -2527,8 +2557,8 @@
         ]);
 
         // Config를 먼저 파싱해 SHEET_CONFIG(서브그룹 목록)를 확정한 다음에야 일정 시트를 받을 수 있다.
-        parseSiteConfig(configRows);
         const sheetRows = await Promise.all(SHEET_CONFIG.map(cfg => fetchSheetCsv(cfg.id, bust)));
+        if (siteConfig.maintenanceMode && !canOpenMaintenance()) return;
 
         // enrichSlotFromPool이 characterPoolData를 조회하므로 반드시 일정 시트 처리보다 먼저 파싱해야 한다
         // (순서가 바뀌면 첫 로딩에서 슬롯 정보가 전부 '정보 없음'이 된다).
@@ -2540,16 +2570,11 @@
         if (attRows) parseAttendance(attRows); else attendanceData = [];
         parseRaidCharacters(rcRows);
 
-        // 운영과 같은 점검모드 하드게이트 - dev는 항상 건너뛴다(점검 화면 HTML 주석 참고).
-        if (siteConfig.maintenanceMode && !IS_DEV) {
-          renderMaintenanceScreen();
-          return;
-        }
-
         if (statusRows) parseRaidStatus(statusRows); else raidStatusData = [];
         if (memberRows) parseMembers(memberRows); else { mainCharByUser = {}; membersAllUsers = new Set(); }
         if (hiddenRows) parseHiddenCharacters(hiddenRows); // 조회 실패 시 마지막 숨김 목록 유지
         if (wildRows) parseWildClears(wildRows); else wildClearsData = new Map();
+        document.getElementById('dashboardHeader').classList.remove('hidden');
         document.getElementById('mainContent').classList.remove('hidden');
         document.getElementById('maintenanceScreen').classList.add('hidden');
         renderMaintenanceBanner();
@@ -3448,7 +3473,7 @@
       });
     }
 
-    function customPrompt(message, defaultValue, title) {
+    function customPrompt(message, defaultValue, title, type = 'text') {
       return new Promise(resolve => {
         document.getElementById('customPromptTitle').textContent = title || '입력';
         document.getElementById('customPromptMessage').textContent = message;
@@ -3456,6 +3481,7 @@
         const input = document.getElementById('customPromptInput');
         const okBtn = document.getElementById('customPromptOkBtn');
         const cancelBtn = document.getElementById('customPromptCancelBtn');
+        input.type = type;
         input.value = defaultValue || '';
         modal.classList.remove('hidden');
         const cleanup = (result) => {
@@ -3464,6 +3490,7 @@
           cancelBtn.removeEventListener('click', onCancel);
           modal.removeEventListener('click', onBackdrop);
           input.removeEventListener('keydown', onKey);
+          input.value = '';
           resolve(result);
         };
         const onOk = () => cleanup(input.value);
@@ -5451,7 +5478,7 @@
       banner.classList.remove('hidden');
     }
 
-    // 점검모드 전체 화면(운영과 동일한 함수 - dev에서는 fetchSheetData가 호출하지 않는다).
+    // 점검 중에는 일반 화면과 열려 있던 데이터 팝업을 닫는다.
     function renderMaintenanceScreen() {
       const screen = document.getElementById('maintenanceScreen');
       const main = document.getElementById('mainContent');
@@ -5459,7 +5486,10 @@
 
       const textEl = document.getElementById('maintenanceScreenText');
       textEl.textContent = siteConfig.noticeText || '잠시 후 다시 시도해 주세요.';
+      document.getElementById('dashboardHeader').classList.add('hidden');
       main.classList.add('hidden');
+      document.querySelectorAll('.js-modal:not(#customPromptModal):not(#customAlertModal)').forEach(modal => modal.classList.add('hidden'));
+      document.body.style.overflow = '';
       screen.classList.remove('hidden');
       drawIcons();
     }
