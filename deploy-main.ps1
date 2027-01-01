@@ -1,6 +1,6 @@
 param(
-    [ValidateSet('Dev', 'Production', 'Both')]
-    [string]$Target = 'Dev',
+    [ValidateSet('Production')]
+    [string]$Target = 'Production',
     [string]$Description = 'Update LoaDashboard main Apps Script',
     [switch]$GenerateOnly
 )
@@ -23,17 +23,10 @@ foreach ($sourceFile in $sharedFiles.Keys) {
 }
 if ($GenerateOnly) { return }
 
-$pageNames = switch ($Target) {
-    'Dev' { 'dev.html' }
-    'Production' { 'index.html' }
-    'Both' { 'dev.html'; 'index.html' }
-}
-$deploymentIds = foreach ($pageName in $pageNames) {
-    $page = Get-Content -LiteralPath (Join-Path $PSScriptRoot $pageName) -Raw -Encoding utf8
-    $endpoint = [regex]::Match($page, "const APPS_SCRIPT_WEB_APP_URL = 'https://script\.google\.com/macros/s/([A-Za-z0-9_-]+)/exec';")
-    if (!$endpoint.Success) { throw "Cannot find the Apps Script deployment URL in $pageName." }
-    $endpoint.Groups[1].Value
-}
+$page = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'index.html') -Raw -Encoding utf8
+$endpoint = [regex]::Match($page, "const APPS_SCRIPT_WEB_APP_URL = 'https://script\.google\.com/macros/s/([A-Za-z0-9_-]+)/exec';")
+if (!$endpoint.Success) { throw "Cannot find the Apps Script deployment URL in index.html." }
+$deploymentId = $endpoint.Groups[1].Value
 
 Push-Location -LiteralPath $mainDirectory
 try {
@@ -46,10 +39,8 @@ try {
     $version = [regex]::Match(($versionOutput -join "`n"), '\bCreated version (\d+)\b')
     if (!$version.Success) { throw 'Cannot find the newly created version number in the clasp output.' }
 
-    foreach ($deploymentId in $deploymentIds) {
-        & clasp deploy -i $deploymentId -V $version.Groups[1].Value -d $Description
-        if ($LASTEXITCODE -ne 0) { throw "Apps Script deployment failed for $deploymentId." }
-    }
+    & clasp deploy -i $deploymentId -V $version.Groups[1].Value -d $Description
+    if ($LASTEXITCODE -ne 0) { throw "Apps Script deployment failed for $deploymentId." }
 } finally {
     Pop-Location
 }

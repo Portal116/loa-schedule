@@ -281,8 +281,7 @@
     </div>
   </header>
 
-  <!-- 점검 안내 배너. Config 시트의 '점검모드'/'공지문구' 값을 그대로 표시한다.
-       재배포 없이 시트 값만 바꾸면 켜고 끌 수 있다. dev 빌드는 문구 앞에 [DEV] 를 붙여 구분한다. -->
+  <!-- 점검 중 인증된 관리자 화면에 Config의 공지문구를 표시한다. -->
   <div id="maintenanceBanner" class="hidden bg-amber-500/15 border-b border-amber-600/40">
     <div class="max-w-7xl mx-auto px-3 sm:px-4 py-2.5 flex items-center gap-2 text-xs text-amber-300">
       <i data-lucide="alert-triangle" class="w-4 h-4 shrink-0"></i>
@@ -1564,9 +1563,7 @@
   <script src="raid-rules.js?schema=7"></script>
   <script src="raid-ocr.js?v=1"></script>
   <script>
-    const IS_DEV = false;  // 정식(index.html). dev.html 은 true 로 되어 있다.
     const SPREADSHEET_ID = '1dDM5LoLM75hhojd8p1vA-095J-HcOgFQPTQiaErXHi0';
-    // 테스트 배포(dev) 전용 엔드포인트. 정식(index.html)은 별도 배포 URL을 쓴다.
     const APPS_SCRIPT_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbwM4McotA-ZAQkfQGzP4572om4cJQkTp0-eyLPVOOPRSUeMdB0RMx23qZxcVBht4RYV/exec';
 
     // 응답을 읽어야 하는 비저장 액션용(관리자 비밀번호 확인 등 - 시트를 바꾸는 건 saveAction).
@@ -1823,7 +1820,6 @@
     // 운영 버전 변경은 놓치지 않게 한다(둘 다 작은 시트라 부담 없음).
     const RAID_STATUS_POLL_MS = 15000;
     // 운영(index.html)에 배포된 실제 버전. Config 시트 '앱버전' 값과 달라지면 새로고침을 유도한다.
-    // dev.html은 빌드 번호가 세션마다 바뀌므로 이 체크 자체를 IS_DEV로 건너뛴다.
     const APP_VERSION = '3.1';
     let pendingAttendance = { date: '', status: '', memo: '' };
     // 만찬은 은지/안녕만 까는 전역 상태 하나(siteConfig.feastStatus) - 시작 후 1시간 동안 활성.
@@ -3955,8 +3951,7 @@
 
     // ─── 화면 공유(게임 창 읽기) ───────────────────────────────
     // 기능 본체는 raid-share(.dev).js에 따로 두고 처음 누를 때만 불러온다(평소 페이지 로딩/파싱 비용 없음).
-    // 운영(index.html)은 raid-share.js, dev는 raid-share.dev.js - 같은 GitHub Pages라 dev 수정이 운영에 섞이지 않게 나눈다.
-    const RAID_SHARE_SRC = IS_DEV ? 'raid-share.dev.js' : 'raid-share.js';
+    const RAID_SHARE_SRC = 'raid-share.js';
     let raidShareScriptPromise = null;
     // 화면 공유를 지원하는 브라우저(PC 크롬/엣지 등)에서만 버튼을 보인다 - 모바일/태블릿 브라우저는 숨김.
     (function () {
@@ -5449,7 +5444,6 @@
     // 옛 코드로 바뀐 스키마에 쓰기를 보내는 걸 막기 위해서. '앱버전' 값이 비어 있으면 비교하지 않는다.
     let versionMismatchAlertShown = false;
     async function maybeForceReloadOnVersionMismatch() {
-      if (IS_DEV) return;
       if (versionMismatchAlertShown) return;
       const serverVersion = siteConfig.appVersion;
       if (!serverVersion || serverVersion === APP_VERSION) return;
@@ -5458,15 +5452,10 @@
       location.reload();
     }
 
-    // 점검 배너 - dev에서는 정상 화면을 그대로 검증해야 해서 항상 숨긴다.
+    // 인증된 관리자에게 점검 중임을 표시한다.
     function renderMaintenanceBanner() {
       const banner = document.getElementById('maintenanceBanner');
       if (!banner) return;
-
-      if (typeof IS_DEV !== 'undefined' && IS_DEV) {
-        banner.classList.add('hidden');
-        return;
-      }
 
       const textEl = document.getElementById('maintenanceBannerText');
       if (!siteConfig.maintenanceMode || !siteConfig.noticeText) {
