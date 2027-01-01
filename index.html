@@ -1620,7 +1620,7 @@
           location.reload();
         }
       }
-      if (['setWildClear','completeRaidProgress','cancelRaidProgress'].includes(action)) {
+      if (['setWildClear','applyEscClears','completeRaidProgress','cancelRaidProgress'].includes(action)) {
         window.RaidShare?.recordClearAction?.(action,payload,result);
       }
       return result;
@@ -2358,7 +2358,7 @@
     //   2) 편성된 블록이 완료됐거나 조기 리셋 유예 기간 -> 잠금 아님
     //   3) 편성된 인스턴스 전부가 참여상태(불참/지각/미정)로 제외 -> 잠금 아님
     //   4) 그 외 -> 잠금
-    // Api.gs evaluateRaidCheckStateGS와 같은 순서로 유지할 것(저장 시 서버가 다시 확인한다).
+    // Api.gs의 lockedWildClearRaids_와 같은 판정 순서를 유지한다.
     function buildRaidCheckStates() {
       const scheduledSet = new Set(); // "캐릭명|famKey"
       const completedMap = new Map(); // "캐릭명|famKey" -> true (편성된 블록 중 완료된 게 하나라도 있음)
@@ -4611,7 +4611,7 @@
       }
 
 
-      // 화면이 오래됐을 수 있어 저장 API가 같은 규칙으로 한 번 더 확인한다(evaluateRaidCheckStateGS).
+      // 화면이 오래됐을 수 있어 저장 API가 같은 규칙으로 잠금 상태를 다시 확인한다.
       await saveClearState(charName,raidKey,curStatus !== 'W');
     }
 
@@ -4625,6 +4625,20 @@
       else wildClearsData.delete(key);
       renderRaidStatusDependents();
       return true;
+    }
+
+    async function saveEscClearStates(charName, raidKeys) {
+      const result = await saveAction('applyEscClears', { charName, raidKeys }, {
+        errorLabel: 'ESC 완료 목록 저장', loadingText: 'ESC 완료 목록 저장 중…', keepInputOnFail: true
+      });
+      if (result.status === 'success') {
+        for (const raidKey of result.added) wildClearsData.set(charName + '|' + raidKey, '개별수동');
+        for (const { raidKey, category } of result.alreadyCompleted) {
+          wildClearsData.set(charName + '|' + raidKey, category);
+        }
+        if (result.added.length || result.alreadyCompleted.length) renderRaidStatusDependents();
+      }
+      return result;
     }
 
     async function editPlannedPower(charName) {

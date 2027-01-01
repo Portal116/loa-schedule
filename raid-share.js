@@ -1929,14 +1929,18 @@
     const charName = me.name;
     if (recOn()) rec('esc', { charName, done, open: [], img: shot(f, FULL_REGION, 1200) });
     const short = k => RAID_SHORT_NAME[k] || k;
-    const changed = [], locked = [];
-    for (const key of done) {
-      if (getCharRaidStatus(charName, key)) continue;
-      if (isRaidCheckLocked(charName, key)) { locked.push(short(key)); continue; }
-      if (await setManualClear(charName, key, true)) changed.push(`${short(key)} 체크`);
+    if (done.length && !ownCharacterNames().includes(charName)) return;
+    const result = done.length ? await saveEscClearStates(charName, done) : { status: 'success', added: [], locked: [], inactive: [] };
+    if (result.status !== 'success') {
+      log(`ESC 완료 목록 저장 실패: ${charName} - ${result.message || '저장 실패'}`);
+      setStatus(`ESC 확인: ${charName} - 완료 목록 저장 실패`, 'warn');
+      return;
     }
+    const changed = result.added.map(key => `${short(key)} 체크`);
+    const locked = result.locked.map(short);
     const seen = done.length ? '참여 완료 '+done.map(short).join(', ') : '완료 체크를 확인하지 못했습니다';
-    log(`ESC 읽음: ${charName} - ${seen}${changed.length ? ' → ' + changed.join(', ') : ''}${locked.length ? ` (일정표 편성이라 그대로: ${locked.join(', ')})` : ''}`);
+    const inactive = result.inactive.map(short);
+    log(`ESC 읽음: ${charName} - ${seen}${changed.length ? ' → ' + changed.join(', ') : ''}${locked.length ? ` (일정표 편성이라 그대로: ${locked.join(', ')})` : ''}${inactive.length ? ` (비활성 레이드: ${inactive.join(', ')})` : ''}`);
     setStatus(`ESC 확인: ${charName} - ${changed.length ? changed.join(', ') : '바꿀 것 없음'}`);
     notify('info');
   }
@@ -2176,7 +2180,8 @@
     recordClearAction(action, payload, result) {
       if (!isActive() || !recOn()) return;
       rec('clear-save', {action, version:APP_VERSION, raid:payload.rawRaidTitle || payload.raidKey || payload.field,
-        charName:payload.charName, status:result.status, cleared:result.cleared});
+        charName:payload.charName, status:result.status, cleared:result.cleared, raidKeys:payload.raidKeys,
+        added:result.added, locked:result.locked, alreadyCompleted:result.alreadyCompleted, inactive:result.inactive});
     },
     testSound: kind => notify(kind === 'warn' ? 'warn' : 'info'),
     requestEsc, requestPartyRead, downloadRec,
