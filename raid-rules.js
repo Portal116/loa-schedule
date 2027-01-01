@@ -26,7 +26,7 @@ const RaidRules = (() => {
     }));
   }
   // Raid_Info I:M은 같은 레이드 중 한 행만 채운다. 열 순서 변경 시 Apps Script도 동기화한다.
-  const defaults = [["벨가르딘","belga","벨가",true,3,"크라그마|계율자|안식의 묘원"],["세르카","serka","세르카",true,1,"코르부스|고통의 마녀|빙결의 성소"],["지평의 성당","cathedral","성당",true,2,"지평|구원의 종탑|종탑"]];
+  const defaults = [["벨가르딘","belga","벨가",true,1,"크라그마|계율자|안식의 묘원"],["세르카","serka","세르카",true,2,"코르부스|고통의 마녀|빙결의 성소"],["지평의 성당","cathedral","성당",true,3,"지평|구원의 종탑|종탑"]];
   const raids = [], definitions = [], labels = Object.create(null), aliases = [];
   const legacy = [['종막','final','종막',false,0,'카제로스|최후의 날'],['4막','act4','4막',false,0,'파멸의 성채']];
   let words = [];
@@ -58,7 +58,8 @@ const RaidRules = (() => {
       for (const word of String(extra||'').split('|').map(x=>x.trim()).filter(Boolean)) aliases.push([word,key]);
     }
     aliases.sort((a,b)=>b[0].length-a[0].length);
-    raids.splice(0,raids.length,...entries.filter(r=>catalog.get(r.name).active));
+    raids.splice(0,raids.length,...entries.filter(r=>catalog.get(r.name).active)
+      .sort((a,b)=>catalog.get(a.name).order-catalog.get(b.name).order));
     return true;
   }
   const seen = new Set();
