@@ -220,7 +220,7 @@
           <span class="font-bold text-lg text-white tracking-wide whitespace-nowrap"><span class="mark-narrow">공대</span><span class="mark-wide">로아 공대</span></span>
           <!-- 마크(로고 텍스트)는 A가 "미니"로 접힐 때만 같이 줄어든다(축약형 단계에서는 로고는 풀네임 유지) -->
           <button onclick="openInfoModal('changelog')" class="text-[10px] font-mono font-bold px-1.5 sm:px-2 py-0.5 rounded bg-yellow-500/10 text-yellow-400 border border-yellow-500/30 hover:bg-yellow-500/20 transition cursor-pointer" title="클릭하여 업데이트 이력 확인">
-            v3.0
+            v3.1
           </button>
         </div>
 
@@ -320,15 +320,6 @@
   <main id="mainContent" class="max-w-7xl mx-auto px-3 sm:px-4 mt-6">
     <!-- 1. 일정표 뷰 -->
     <div id="sectionSchedule">
-      <aside id="releaseNotice31" aria-labelledby="releaseNotice31Title" class="hidden mb-4 rounded-xl border border-yellow-600/30 bg-yellow-500/5 p-4 text-xs text-gray-300 leading-relaxed">
-        <div class="flex items-center justify-between gap-3 mb-1">
-          <h2 id="releaseNotice31Title" class="text-sm font-bold text-yellow-400">v3.0 업데이트 안내</h2>
-          <button id="dismissNotice31" class="text-gray-400 hover:text-white px-2 py-1" aria-label="v3.0 업데이트 안내 닫기">닫기</button>
-        </div>
-        <p>레이드 개편에 따라 기존 일정표가 초기화되었습니다.</p>
-        <p>원정대별로 아이템 레벨이 높은 캐릭터를 최대 6명까지 골드 획득 캐릭터로 지정했습니다. 이후 지정한 캐릭터는 매주 초기화되지 않습니다.</p>
-        <p class="mt-1">게임 내 지정 캐릭터와 다를 수 있으니 <button class="font-semibold text-yellow-300 underline underline-offset-2" onclick="switchMainView('pool')">캐릭터 현황</button>에서 본인의 골드 획득 캐릭터를 확인해 주세요.</p>
-      </aside>
       <!-- 다른 탭 필터 줄과 같은 card-bg 박스로 감싸 탭 전환 시 콘텐츠 시작 위치가 흔들리지 않게 한다 -->
       <div class="card-bg p-3 sm:p-4 rounded-xl mb-4">
         <div class="flex items-center justify-between flex-wrap gap-3">
@@ -1204,6 +1195,19 @@
         <div id="infoContentChangelog" class="space-y-3 hidden">
           <div class="border-l-2 border-yellow-500 pl-3 py-1 mb-3">
             <div class="flex items-center justify-between gap-2">
+              <span class="font-bold text-white text-xs">v3.1 - 레이드 편성과 주간 완료 기록 개선</span>
+              <span class="text-[11px] text-gray-500 shrink-0">2027.01.01</span>
+            </div>
+            <ul class="text-xs text-gray-400 mt-1 space-y-0.5 list-disc pl-3">
+              <li>디스코드 편성 변경 알림에 아이템 레벨 대신 전투력 표시</li>
+              <li>4인 레이드 일정표와 진행 화면의 포지션 순서를 서포터 → 스왑가능 → 딜러로 정리</li>
+              <li>수요일 주간 초기화 후 지난주 개별 완료 기록이 남는 경우 수정</li>
+              <li>레이드 골드표와 난이도 선택창의 화살표 여백 조정</li>
+              <li>유용한 링크에서 사용하지 않는 계산기와 재련 도구 링크 정리</li>
+            </ul>
+          </div>
+          <div class="border-l-2 border-gray-700 pl-3 py-1 mb-3">
+            <div class="flex items-center justify-between gap-2">
               <span class="font-bold text-white text-xs">v3.0 - 레이드 및 골드 시스템 개편</span>
               <span class="text-[11px] text-gray-500 shrink-0">2026.12.25</span>
             </div>
@@ -1849,14 +1853,7 @@
     const RAID_STATUS_POLL_MS = 15000;
     // 운영(index.html)에 배포된 실제 버전. Config 시트 '앱버전' 값과 달라지면 새로고침을 유도한다.
     // dev.html은 빌드 번호가 세션마다 바뀌므로 이 체크 자체를 IS_DEV로 건너뛴다.
-    const APP_VERSION = '3.0';
-    const noticeKey31 = IS_DEV ? 'loa_notice_31_dev' : 'loa_notice_31';
-    const notice31 = document.getElementById('releaseNotice31');
-    if (localStorage.getItem(noticeKey31) !== 'closed') notice31.classList.remove('hidden');
-    document.getElementById('dismissNotice31').addEventListener('click', () => {
-      notice31.classList.add('hidden');
-      localStorage.setItem(noticeKey31, 'closed');
-    });
+    const APP_VERSION = '3.1';
     let pendingAttendance = { date: '', status: '', memo: '' };
     // 만찬은 은지/안녕만 까는 전역 상태 하나(siteConfig.feastStatus) - 시작 후 1시간 동안 활성.
     const FEAST_PEOPLE = ['은지', '안녕'];
