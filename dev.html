@@ -719,11 +719,6 @@
         <p class="text-[11px] font-semibold text-gray-500 mb-1" id="raidProgressNextLabel">다음 레이드</p>
         <h4 class="text-base font-bold text-gray-300 mb-2" id="raidProgressNextTitle"></h4>
         <div id="raidProgressNextPreview" class="mb-3 space-y-1"></div>
-
-        <button onclick="openAuctionCalcModal()" class="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold text-gray-300 hover:text-white bg-gray-800 hover:bg-gray-700 border border-gray-700 transition">
-          <i data-lucide="gavel" class="w-3.5 h-3.5 text-cyan-400"></i>
-          <span>경매 계산기</span>
-        </button>
       </div>
 
       <div class="mt-4 pt-3 border-t border-gray-800 flex items-center justify-between gap-2">
@@ -733,7 +728,7 @@
     </div>
   </div>
 
-  <!-- 레이드 진행 관리 모달의 "경매 계산기" 버튼에서만 열리는, 경매 입찰가 계산기 -->
+  <!-- 경매 입찰가 계산기 모달 -->
   <div id="auctionCalcModal" onclick="if (event.target === this) closeAuctionCalcModal()" class="js-modal fixed inset-0 z-50 bg-black/80 backdrop-blur-sm hidden flex items-center justify-center p-4">
     <div class="card-bg w-full max-w-sm rounded-2xl p-6 border border-gray-700 shadow-2xl relative">
       <button onclick="closeAuctionCalcModal()" class="absolute top-4 right-4 text-gray-400 hover:text-white">
@@ -1151,12 +1146,6 @@
             </p>
           </div>
           <div class="bg-[#0d1117] p-3.5 rounded-xl border border-gray-800">
-            <h4 class="font-bold text-xs mb-1.5 text-yellow-400">Q. 레이드 진행 관리 창의 [경매 계산기]는 어떻게 쓰나요?</h4>
-            <p class="text-xs text-gray-300 leading-relaxed">
-              진행 관리 창에서 <strong>[경매 계산기]</strong> 버튼을 누르면 그 레이드 인원수가 자동으로 선택된 상태로 뜹니다. 아이템 가격을 넣으면 직접 사용가 / 선점가 등을 계산해주고, 값을 클릭하면 바로 복사됩니다.
-            </p>
-          </div>
-          <div class="bg-[#0d1117] p-3.5 rounded-xl border border-gray-800">
             <h4 class="font-bold text-xs mb-1.5 text-yellow-400">Q. [레이드 추가]는 어떻게 쓰나요?</h4>
             <p class="text-xs text-gray-300 leading-relaxed">
               상단 강조에서 본인을 고르고 [레이드 추가]를 누르세요. 처음에는 [토요일 고정] 또는 [새 그룹에 추가]를 선택하세요. 빈 서브그룹은 첫 편성이 생기면 다시 표시됩니다. 일회성으로 바로 시작하려면 [임시 레이드]를 고르세요.<br>
@@ -1196,6 +1185,7 @@
               <li>수요일 주간 초기화 후 지난주 개별 완료 기록이 남는 경우 수정</li>
               <li>레이드 골드표와 난이도 선택창의 화살표 여백 조정</li>
               <li>유용한 링크에서 사용하지 않는 계산기와 재련 도구 링크 정리</li>
+              <li>유용한 링크와 레이드 진행 화면에서 경매 계산기 바로가기 제거</li>
             </ul>
           </div>
           <div class="border-l-2 border-gray-700 pl-3 py-1 mb-3">
@@ -4099,7 +4089,7 @@
       renderFeastStatus();
     }
 
-    // ─── 경매 계산기 (레이드 진행 관리 모달의 "경매 계산기" 버튼에서만 연다) ─────
+    // ─── 경매 계산기 ─────────────────────────────────────
     // 커뮤니티 계산기(로아차트/로아랩)를 실측해 확인한 공식: 낙찰가는 낙찰자를 뺀 인원에게 (n-1)/n로 분배되고,
     // 되팔 때는 경매장 수수료 5%가 붙는다. 시세 조회 없이 순수 계산만 한다.
     let auctionCalcPartySize = 4;
@@ -4669,10 +4659,6 @@
       {
         title: '재화 도구',
         items: [
-          { name: '경매 계산기', options: [
-            { label: '로아차트', url: 'https://loachart.com/bidcalc' },
-            { label: '로아랩', url: 'https://lo4.app/tools/auction-calculator' }
-          ] },
           { name: '지옥 보상', options: [
             { label: '로아랩', url: 'https://lo4.app/tools/hell-reward' },
             { label: '로아또', url: 'https://loatto.kr/hell-rewards' }
