@@ -715,32 +715,6 @@
     </div>
   </div>
 
-  <!-- 경매 입찰가 계산기 모달 -->
-  <div id="auctionCalcModal" onclick="if (event.target === this) closeAuctionCalcModal()" class="js-modal fixed inset-0 z-50 bg-black/80 backdrop-blur-sm hidden flex items-center justify-center p-4">
-    <div class="card-bg w-full max-w-sm rounded-2xl p-6 border border-gray-700 shadow-2xl relative">
-      <button onclick="closeAuctionCalcModal()" class="absolute top-4 right-4 text-gray-400 hover:text-white">
-        <i data-lucide="x" class="w-5 h-5"></i>
-      </button>
-      <div class="flex items-center space-x-2 text-yellow-400 mb-4">
-        <i data-lucide="coins" class="w-5 h-5"></i>
-        <h3 class="text-sm font-bold text-white">경매 계산기</h3>
-      </div>
-
-      <label class="block text-xs font-semibold text-gray-400 mb-1.5">아이템 가격</label>
-      <input type="number" id="auctionCalcPriceInput" oninput="renderAuctionCalcResult()" placeholder="0"
-        class="w-full bg-[#0d1117] border border-gray-700 rounded-lg px-3 py-2 text-sm text-gray-200 focus:outline-none focus:border-yellow-500 transition mb-3" />
-
-      <div class="grid grid-cols-3 gap-1.5 mb-4" id="auctionCalcPartySizeGroup">
-        <button type="button" onclick="setAuctionCalcPartySize(4)" data-size="4" class="px-2.5 py-1.5 rounded-md text-xs font-semibold transition">4인</button>
-        <button type="button" onclick="setAuctionCalcPartySize(8)" data-size="8" class="px-2.5 py-1.5 rounded-md text-xs font-semibold transition">8인</button>
-        <button type="button" onclick="setAuctionCalcPartySize(16)" data-size="16" class="px-2.5 py-1.5 rounded-md text-xs font-semibold transition">16인</button>
-      </div>
-
-      <div id="auctionCalcResult" class="space-y-1.5"></div>
-      <p class="text-[11px] text-gray-600 mt-3">낙찰가는 클릭하면 복사됩니다.</p>
-    </div>
-  </div>
-
   <!-- 진행중 레이드 [화면 인식](관리자모드) - 파티창 스크린샷 붙여넣기 → 이름 인식 → [인원 변경] 창을 미리 선택해 연다 -->
   <div id="screenOcrModal" onclick="if (event.target === this) closeScreenOcrModal()" class="js-modal fixed inset-0 z-50 bg-black/80 backdrop-blur-sm hidden flex items-center justify-center p-4">
     <div class="card-bg w-full max-w-md max-h-[85vh] rounded-2xl p-6 border border-gray-700 shadow-2xl relative flex flex-col">
@@ -4211,84 +4185,6 @@
         startedAt: keep ? siteConfig.feastStatus.startedAt : Date.now()
       };
       renderFeastStatus();
-    }
-
-    // ─── 경매 계산기 ─────────────────────────────────────
-    // 커뮤니티 계산기(로아차트/로아랩)를 실측해 확인한 공식: 낙찰가는 낙찰자를 뺀 인원에게 (n-1)/n로 분배되고,
-    // 되팔 때는 경매장 수수료 5%가 붙는다. 시세 조회 없이 순수 계산만 한다.
-    let auctionCalcPartySize = 4;
-
-    function openAuctionCalcModal() {
-      document.getElementById('auctionCalcPriceInput').value = '';
-      // 진행중 레이드 인원수로 미리 선택해둔다(모르면 4인).
-      let initialSize = 4;
-      if (activeProgressTarget) {
-        const block = sheetsDataStore[activeProgressTarget.sheetId] &&
-          sheetsDataStore[activeProgressTarget.sheetId].blocks[activeProgressTarget.blockIndex];
-        if (block) initialSize = getBlockCapacity(block);
-      }
-      setAuctionCalcPartySize(initialSize);
-      document.getElementById('auctionCalcModal').classList.remove('hidden');
-      drawIcons();
-    }
-
-    function closeAuctionCalcModal() {
-      document.getElementById('auctionCalcModal').classList.add('hidden');
-    }
-
-    function setAuctionCalcPartySize(n) {
-      auctionCalcPartySize = n;
-      document.querySelectorAll('#auctionCalcPartySizeGroup button').forEach(btn => {
-        const active = parseInt(btn.dataset.size, 10) === n;
-        btn.className = active
-          ? 'px-2.5 py-1.5 rounded-md text-xs font-semibold bg-yellow-500/20 text-yellow-400 border border-yellow-500/50 transition'
-          : 'px-2.5 py-1.5 rounded-md text-xs font-semibold bg-gray-800 text-gray-400 border border-gray-700 hover:text-white transition';
-      });
-      renderAuctionCalcResult();
-    }
-
-    function computeAuctionBids(price, n) {
-      const base = price * (n - 1) / n; // 직접 사용 - 수수료 미반영 기준가
-      const breakEven = base * 0.95;    // 손익분기점 - 재판매 수수료 5% 반영
-      const tiers = [
-        { label: '손익분기점', margin: 0 },
-        { label: '25%', margin: 0.025 },
-        { label: '50%', margin: 0.05 },
-        { label: '75%', margin: 0.075 },
-        { label: '선점', margin: 0.10 }
-      ].map(t => {
-        const bid = breakEven / (1 + t.margin);
-        return { label: t.label, bid: Math.round(bid), profit: Math.round(bid * t.margin) };
-      });
-      return { directUse: Math.round(base), tiers };
-    }
-
-    function renderAuctionCalcResult() {
-      const price = parseFloat(document.getElementById('auctionCalcPriceInput').value) || 0;
-      const resultEl = document.getElementById('auctionCalcResult');
-      if (price <= 0) {
-        resultEl.innerHTML = `<p class="text-xs text-gray-500 text-center py-4">아이템 가격을 입력해 주세요</p>`;
-        return;
-      }
-      const { tiers } = computeAuctionBids(price, auctionCalcPartySize);
-      // 실사용하는 3개(사용/50%/선점)만 보여준다(computeAuctionBids는 그대로).
-      const wanted = { '손익분기점': '사용', '50%': '50%', '선점': '선점' };
-      const rows = tiers
-        .filter(t => wanted[t.label])
-        .map(t => ({ ...t, label: wanted[t.label] }));
-      resultEl.innerHTML = rows.map(r => `
-        <div class="flex items-center justify-between px-3 py-2 rounded-lg bg-[#0d1117] border border-gray-800">
-          <span class="text-xs text-gray-400">${r.label}${r.profit ? ` <span class="text-gray-600">(+${r.profit.toLocaleString()}G)</span>` : ''}</span>
-          <button onclick="copyAuctionBid(${r.bid}, this)" class="text-sm font-bold text-yellow-400 hover:text-yellow-300 transition">${r.bid.toLocaleString()}G</button>
-        </div>
-      `).join('');
-    }
-
-    function copyAuctionBid(value, el) {
-      navigator.clipboard.writeText(String(value));
-      const orig = el.textContent;
-      el.textContent = '복사됨!';
-      setTimeout(() => { el.textContent = orig; }, 1200);
     }
 
     // 서버가 'yyyy-MM-dd HH:mm:ss' 텍스트로 남긴 시각을 ms로 변환한다(로케일 영향을 피하려고 new Date(string) 대신 정규식).
