@@ -602,7 +602,7 @@
 
       <div id="addBlockScopeNote" class="hidden items-start gap-2 mb-4 p-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 text-xs text-amber-400 leading-relaxed">
         <i data-lucide="info" class="w-3.5 h-3.5 mt-0.5 shrink-0"></i>
-        <span>한 사람당 캐릭터 1명씩만 넣을 수 있습니다(본/부 계정 포함).<br>조원이 아닌 사람도, 일부만 골라도 괜찮습니다(기존 서브그룹은 조원 1명 이상 포함).</span>
+        <span>한 사람당 캐릭터 1명씩만 넣을 수 있습니다(본/부 계정 포함).</span>
       </div>
 
       <div id="addBlockRaidSection" class="grid grid-cols-2 gap-2 mb-3">
@@ -1110,7 +1110,7 @@
             <h4 class="font-bold text-xs mb-1.5 text-yellow-400">Q. [레이드 추가]는 어떻게 쓰나요?</h4>
             <p class="text-xs text-gray-300 leading-relaxed">
               상단 강조에서 본인을 고르고 [레이드 추가]를 누르세요. 처음에는 [토요일 고정] 또는 [새 그룹에 추가]를 선택하세요. 빈 서브그룹은 첫 편성이 생기면 다시 표시됩니다. 일회성으로 바로 시작하려면 [임시 레이드]를 고르세요.<br>
-              레이드 추가에서 파티 레이드를 선택하고, 함께 갈 캐릭터를 최소 2명 등록하세요. 본계정과 부계정을 합쳐 한 사람당 한 캐릭터만 선택하세요. 기존 서브그룹에 추가할 때는 해당 조원이 한 명 이상 필요합니다.
+              레이드 추가에서 파티 레이드를 선택하고, 함께 갈 캐릭터를 최소 2명 등록하세요. 본계정과 부계정을 합쳐 한 사람당 한 캐릭터만 선택하세요.
             </p>
           </div>
           <div class="bg-[#0d1117] p-3.5 rounded-xl border border-gray-800">
@@ -6271,9 +6271,6 @@
       } else if (addBlockHasDuplicateUser()) {
         btn.disabled = true;
         btn.textContent = '같은 유저 캐릭터가 2명 이상 선택됨';
-      } else if (!addBlockHasMemberOverlap()) {
-        btn.disabled = true;
-        btn.textContent = '이 조의 조원이 1명 이상 있어야 합니다';
       } else {
         btn.disabled = false;
         btn.textContent = addBlockEditTarget ? `${addBlockSelectedChars.size}명으로 변경` : `${addBlockSelectedChars.size}명으로 레이드 추가`;
@@ -6293,19 +6290,6 @@
       return false;
     }
 
-    // 기존 서브그룹에 넣을 때는 그 조 조원이 최소 1명 있어야 한다(안 겹치면 사실상 새 그룹).
-    // 토요일 고정/임시 레이드/새 그룹/조원 0명인 빈 서브그룹은 통과.
-    function addBlockHasMemberOverlap() {
-      if (addBlockEditTarget) return true; // 참여캐릭 변경은 그 조에 레이드를 넣는 게 아니라 해당 없음
-      if (addBlockTargetSheet === 'Main_8Man' || addBlockTargetSheet === TEMP_RAID_SHEET_ID_JS) return true;
-      const members = getSheetMemberBaseUsers(addBlockTargetSheet);
-      if (members.size === 0) return true;
-      return Array.from(addBlockSelectedChars).some(n => {
-        const c = characterPoolData.find(x => x.name === n);
-        return c && members.has(baseAccount(c.user));
-      });
-    }
-
     // Raid_Info 축약어(abbr)와 짧은 난이도로 블록 제목을 만든다 - 기존 블록이 "[성당 3단]"처럼 축약형이라
     // 같은 형식이어야 같은 계열로 인식되고 회차 번호도 이어진다.
     function getAbbrRaidTitleParts(name, diff) {
@@ -6323,7 +6307,7 @@
 
     async function confirmAddBlock() {
       if (addBlockEditTarget) return confirmActualRosterEdit();
-      if (!addBlockCurrentRaid || addBlockSelectedChars.size < minBlockChars() || !addBlockHasMemberOverlap()) return;
+      if (!addBlockCurrentRaid || addBlockSelectedChars.size < minBlockChars()) return;
 
       const chars = Array.from(addBlockSelectedChars).map(name => {
         const c = characterPoolData.find(x => x.name === name);
