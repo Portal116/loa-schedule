@@ -17,6 +17,17 @@ const RaidCalendar = (() => {
     d.setUTCDate(d.getUTCDate()-(d.getUTCDay()+4)%7);
     return 'W'+d.toISOString().slice(0,10);
   }
+
+  // 시트의 날짜 셀과 CSV의 한국 시각(예: 2026-12-27 0:57)을 같은 기준으로 읽는다.
+  function clearTimestamp(value) {
+    if (value instanceof Date) return value.getTime();
+    const match = String(value ?? '').trim().match(/^(\d{4}-\d{2}-\d{2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?(Z|[+-]\d{2}:\d{2})?$/);
+    if (!match) return NaN;
+    const [, date, hour, minute, second = '00', offset = '+09:00'] = match;
+    const midnight = new Date(date + 'T00:00:00Z');
+    if (!Number.isFinite(midnight.getTime()) || midnight.toISOString().slice(0, 10) !== date || Number(hour) > 23) return NaN;
+    return Date.parse(`${date}T${hour.padStart(2, '0')}:${minute}:${second}${offset}`);
+  }
   const weekdayNameToIndex = name => ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일']
     .indexOf(String(name || '').trim());
 
@@ -38,5 +49,5 @@ const RaidCalendar = (() => {
   const attendanceDate = (sheetId, actual, planned) => sheetId === 'Temp_Raid' ? '' : storedDate(actual) || planned || '';
   const futureAnchor = (anchor, now) => /^\d{4}-\d{2}-\d{2}$/.test(anchor) && anchor > week(now).slice(1);
 
-  return { normalizeDiff, week, weekdayNameToIndex, dateOnWeekday, scheduledDate, storedDate, attendanceDate, futureAnchor };
+  return { normalizeDiff, week, clearTimestamp, weekdayNameToIndex, dateOnWeekday, scheduledDate, storedDate, attendanceDate, futureAnchor };
 })();

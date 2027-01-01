@@ -48,6 +48,18 @@
       background-color: #161b22;
       border: 1px solid #30363d;
     }
+    .dashboard-select {
+      appearance: none;
+      padding-inline-end: 1.75rem;
+      background-image: linear-gradient(45deg, transparent 50%, #9ca3af 50%),
+        linear-gradient(135deg, #9ca3af 50%, transparent 50%);
+      background-position: right 0.875rem center, right 0.625rem center;
+      background-size: 0.25rem 0.25rem;
+      background-repeat: no-repeat;
+    }
+    @media (forced-colors: active) {
+      .dashboard-select { appearance: auto; background-image: none; }
+    }
     [data-difficulty="NORMAL"] { --difficulty: #9ca3af; }
     [data-difficulty="HARD"] { --difficulty: #f87171; }
     [data-difficulty="MASTER"] { --difficulty: #38bdf8; }
@@ -506,11 +518,11 @@
         <div class="p-4 border-b border-gray-800">
           <h3 class="font-bold text-white text-base">레이드 입장 조건과 골드 보상</h3>
           <div id="rewardControls" class="flex flex-wrap items-center gap-3 mt-3 text-xs text-gray-300">
-            <select id="rewardCharacter" aria-label="내 캐릭터 또는 직접 입력" class="w-full sm:w-64 min-w-0 max-w-full bg-gray-900 border border-gray-700 rounded p-1.5">
+            <select id="rewardCharacter" aria-label="내 캐릭터 또는 직접 입력" class="dashboard-select w-full sm:w-64 min-w-0 max-w-full bg-gray-900 border border-gray-700 rounded py-1.5 pl-1.5">
               <option value="">직접 입력</option>
             </select>
             <label>전투력 <input id="rewardPower" type="number" min="0" step="any" placeholder="전체" aria-describedby="rewardHint" class="w-24 bg-gray-900 border border-gray-700 rounded px-2 py-1.5"></label>
-            <select id="rewardMode" aria-label="레이드 모드" class="bg-gray-900 border border-gray-700 rounded p-1.5"><option value="">모든 모드</option><option>동료</option><option>파티</option></select>
+            <select id="rewardMode" aria-label="레이드 모드" class="dashboard-select bg-gray-900 border border-gray-700 rounded py-1.5 pl-1.5"><option value="">모든 모드</option><option>동료</option><option>파티</option></select>
             <label><input type="checkbox" id="rewardBound"> 전액 귀속</label>
           </div>
           <p id="rewardHint" class="text-xs leading-relaxed text-gray-400 mt-3" aria-live="polite"></p>
@@ -630,7 +642,7 @@
         </div>
         <div>
           <label for="addBlockDifficulty" class="block text-xs font-semibold text-gray-400 mb-1.5">난이도</label>
-          <select id="addBlockDifficulty" disabled onchange="onAddBlockRaidChange()" class="w-full min-w-0 bg-[#0d1117] border border-gray-700 rounded-lg px-2 py-2 text-xs text-gray-200 disabled:opacity-40">
+          <select id="addBlockDifficulty" disabled onchange="onAddBlockRaidChange()" class="dashboard-select w-full min-w-0 bg-[#0d1117] border border-gray-700 rounded-lg pl-2 py-2 text-xs text-gray-200 disabled:opacity-40">
             <option value="">선택</option>
           </select>
         </div>
@@ -2599,7 +2611,7 @@
     }
 
     // Wild_Clears 시트: A=구분(일정완료/개별수동), B=캐릭터명, C=레이드키(act4/final/serka/cathedral/belga),
-    // D=체크일시(표시용). "캐릭터명|레이드키" 조합 키 -> 구분값 Map으로 저장한다.
+    // D=체크일시. "캐릭터명|레이드키" 조합 키 -> 구분값 Map으로 저장한다.
     // 구분값이 없는 옛 행은 개별수동으로 취급한다. 시트가 없으면(첫 개별 체크 전) 빈 Map.
     function parseWildClears(rows) {
       wildClearsData = new Map();
@@ -2608,7 +2620,7 @@
         const name = (row[1] || '').toString().trim();
         const raidKey = (row[2] || '').toString().trim();
         if (!name || !raidKey) return;
-        const stamp = Date.parse(String(row[3]||'').trim().replace(' ','T')+'+09:00');
+        const stamp = RaidCalendar.clearTimestamp(row[3]);
         if (Number.isFinite(stamp) && raidWeek(stamp)!==raidWeek()) return;
         wildClearsData.set(`${name}|${raidKey}`, category);
       });
@@ -2946,7 +2958,7 @@
       let displayTabTitle = tabTitle;
       if (isComplete && info && info.blocks && info.blocks[0]) {
         const firstBlock = info.blocks[0];
-        const sortedSlots = getBlockCapacity(firstBlock) > 4 ? orderSlotsFor8Man(firstBlock.slots) : orderSlotsNarrow(firstBlock.slots);
+        const sortedSlots = orderRaidSlots(firstBlock.slots);
         if (sortedSlots.length > 0) {
           const firstUserBase = baseAccount(sortedSlots[0].user);
           const restCount = sortedSlots.length - 1;
@@ -3067,30 +3079,14 @@
       renderTabs();
     }
 
-    // 8인 레이드 슬롯 정렬: 서포터 → 스왑가능 → 딜러, 같은 등급이면 전투력 내림차순.
-    // 2열 그리드가 행 우선으로 채우므로 PC에선 좌 0·2·4·6 / 우 1·3·5·7, 모바일(1열)에선 정렬 순서대로 쌓인다.
-    function orderSlotsFor8Man(slots) {
-      const priority = (item) => {
-        if (item.pos === '서포터') return 3;
-        if (item.pos === '스왑가능') return 2;
-        return 1;
+    // 일정표와 진행 모달에서 서포터 → 스왑가능 → 딜러 순으로 표시한다.
+    function orderRaidSlots(slots) {
+      const roleOrder = ['서포터', '스왑가능'];
+      const priority = item => {
+        const index = roleOrder.indexOf(item.pos);
+        return index === -1 ? roleOrder.length : index;
       };
-      return [...slots].sort((a, b) => {
-        const pDiff = priority(b) - priority(a);
-        if (pDiff !== 0) return pDiff;
-        return byPower(a,b);
-      });
-    }
-
-    // 4인 블록 정렬 - 서포터/스왑가능 먼저, 전투력 내림차순, 같으면 이름순(일정표와 진행 모달 공용).
-    function orderSlotsNarrow(slots) {
-      return [...slots].sort((a, b) => {
-        const isSuppA = (a.pos === '서포터' || a.pos === '스왑가능');
-        const isSuppB = (b.pos === '서포터' || b.pos === '스왑가능');
-        if (isSuppA && !isSuppB) return -1;
-        if (isSuppB && !isSuppA) return 1;
-        return byPower(a,b);
-      });
+      return [...slots].sort((a, b) => priority(a) - priority(b) || byPower(a, b));
     }
 
     function renderActiveTabContent() {
@@ -3253,12 +3249,12 @@
         if (isWide) {
           innerHTML += `
             <div class="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-1.5">
-              ${renderPartySlots(orderSlotsFor8Man(block.slots))}
+              ${renderPartySlots(orderRaidSlots(block.slots))}
             </div>
           `;
           innerHTML += renderAddSlotRow(block, cap);
         } else {
-          const sortedSlots = orderSlotsNarrow(block.slots);
+          const sortedSlots = orderRaidSlots(block.slots);
 
           innerHTML += `
             <div class="space-y-1.5 max-w-2xl">
@@ -3933,7 +3929,7 @@
       const block = (sheetsDataStore[sheetId] && sheetsDataStore[sheetId].blocks[blockIndex]) || null;
       // 명단은 참여캐릭 기준, 일정표 카드와 같은 정렬. 다음 레이드 미리보기(계정 비교)에도 쓴다.
       const effective = getEffectiveBlockSlots(sheetId, blockIndex, rawRaidTitle);
-      const rosterSlots = block ? (getBlockCapacity(block) > 4 ? orderSlotsFor8Man(effective.slots) : orderSlotsNarrow(effective.slots)) : [];
+      const rosterSlots = block ? orderRaidSlots(effective.slots) : [];
       const isInProgress = !!(info && info.status === '진행중');
       renderRaidProgressRosterTools(isInProgress, effective);
 
@@ -3971,7 +3967,7 @@
           nextPreviewEl.innerHTML = `<p class="text-xs text-gray-600">다음 레이드 없음</p>`;
         } else {
           nextTitleEl.textContent = nextBlock.title;
-          const nextSlots = getBlockCapacity(nextBlock) > 4 ? orderSlotsFor8Man(nextBlock.slots) : orderSlotsNarrow(nextBlock.slots);
+          const nextSlots = orderRaidSlots(nextBlock.slots);
           nextPreviewEl.innerHTML = renderRaidProgressNextPersonal(rosterSlots, nextSlots);
         }
       }
@@ -4668,17 +4664,10 @@
       {
         title: '스펙 도구',
         items: [
-          { name: '재련 최적화', options: [
-            { label: '아이스펭', url: 'https://loa.icepeng.com/refining' },
-            { label: '로아랩', url: 'https://lo4.app/tools/normal-refine' }
-          ] },
           { name: '강화 계산기', options: [
-            { label: '로아베스팅', url: 'https://www.loavesting.com/calculator/t4' },
-            { label: 'loacal', url: 'https://loacal-beta.up.railway.app/tools?tab=refine' }
+            { label: '로아베스팅', url: 'https://www.loavesting.com/calculator/t4' }
           ] },
-          { name: '젬파고', url: 'https://loatto.kr/gempago' },
-          { name: '치명타 계산기', mainUrl: 'https://lo4.app/tools/blunt-thorn', charUrlTemplate: 'https://lo4.app/tools/blunt-thorn?name={name}' },
-          { name: '음돌 계산기', url: 'https://lo4.app/tools/supersonic-breakthrough' }
+          { name: '젬파고', url: 'https://loatto.kr/gempago' }
         ]
       },
       {
@@ -4699,7 +4688,6 @@
       {
         title: '기타 유용한 도구',
         items: [
-          { name: '생활가루 계산기', url: 'https://lostgld.com/conversion' },
           { name: '떠돌이 상인 (KLOA)', url: 'https://kloa.gg/merchant' },
           { name: '도감작 계산기', url: 'https://loachart.com/cardcalc/recommend' },
           { name: '염색 도우미', url: 'https://loacal-beta.up.railway.app/tools?tab=dye' },
@@ -4716,7 +4704,7 @@
       }
     ];
 
-    // 캐릭터 현황에서 캐릭터명 클릭 시 뜨는 목록 - charUrlTemplate 이 있는 항목(스펙 조회 사이트 + 치명타 계산기 등)을 전 섹션에서 모아 재사용한다.
+    // 캐릭터 현황에서 캐릭터명 클릭 시 뜨는 목록 - charUrlTemplate이 있는 항목을 전 섹션에서 모아 재사용한다.
     const CHAR_LOOKUP_SITES = USEFUL_LINK_SECTIONS.flatMap(section => section.items)
       .filter(it => it.charUrlTemplate)
       .map(it => ({ name: it.name, urlTemplate: it.charUrlTemplate }));
@@ -4746,7 +4734,7 @@
                 </div>
               </div>`;
           }
-          // 사이트별로 여러 개 걸어두는 항목(재련 최적화 등)은 제목 하나에 사이트별 버튼을 나란히 둔다.
+          // 여러 사이트를 연결한 항목은 제목 하나에 사이트별 버튼을 나란히 둔다.
           if (item.options) {
             const optBtns = item.options.map(opt =>
               `<button onclick="window.open('${opt.url}', '_blank', 'noopener')" class="px-2.5 py-1 rounded-md text-xs font-medium bg-gray-800 text-gray-300 hover:bg-gray-700 transition">${opt.label}</button>`
