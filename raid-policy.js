@@ -15,8 +15,8 @@ const RaidPolicy = (() => {
       const separator = part.indexOf('|');
       if (separator === -1) return [];
       const user = part.slice(0, separator).trim();
-      const name = part.slice(separator + 1).trim();
-      return user && name ? [{ user, name }] : [];
+      const [name, party] = part.slice(separator + 1).trim().split('|');
+      return user && name ? [{ user, name, ...(party === '1' || party === '2' ? { party: Number(party) } : {}) }] : [];
     });
   }
 
@@ -42,6 +42,7 @@ const RaidPolicy = (() => {
     const match = String(row?.partyType || '').match(/^([148])인$/);
     return match ? Math.min(max, Number(match[1])) : max;
   }
+  const isParallelPartyBlock = marker => String(marker || '').trim() === '4인 2파티';
 
   const sameBlock = (a, b) => a.sheetId === b.sheetId && a.blockIndex === b.blockIndex && a.rawRaidTitle === b.rawRaidTitle;
   const rosterUsers = roster => new Set(roster.map(c => baseUser(c.rawUser || c.user)).filter(Boolean));
@@ -57,7 +58,7 @@ const RaidPolicy = (() => {
   const goldFull = count => count >= goldLimit;
 
   return {
-    baseUser, isBlockTitle, excludesAttendance, parseRoster, family, findRaidRow, capacity,
+    baseUser, isBlockTitle, excludesAttendance, parseRoster, family, findRaidRow, capacity, isParallelPartyBlock,
     sameBlock, rosterUsers, overlaps, validRoster, clearLocked, number, effectivePower,
     validPlannedPower, reachedPower, goldFull, goldLimit, positions, supporterJobs
   };

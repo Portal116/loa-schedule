@@ -1325,7 +1325,9 @@
     const own = selectedUser ? targets.filter(t => t.slots.some(s => baseAccount(s.user) === baseAccount(selectedUser))) : [];
     const target = own.length === 1 ? own[0] : targets.length === 1 ? targets[0] : null;
     if (!target || confirmedLobbyRosters.has(progressRunKey(target)) || document.getElementById('shareTempConfirm')) return;
-    const capacity = getBlockCapacity(target.block);
+    const ownParty = target.block.parallelParties ? ownParallelParty(target.slots) : undefined;
+    if (target.block.parallelParties && !ownParty) return;
+    const capacity = ownParty ? 4 : getBlockCapacity(target.block);
     if (capacity !== 4 && capacity !== 8) return;
     const parties = capacity === 4
       ? [{side:'left',region:{x:28/1760,y:331/990,w:164/1760,h:94/990}}]
@@ -1334,7 +1336,7 @@
       names: new Set(), reads: 0, texts: new Map()
     })));
     rosterAttempted.add(famKey);
-    rosterWatch = { famKey, target, parties, rows, until: Date.now() + ROSTER_WATCH_MS, attempts: 0 };
+    rosterWatch = { famKey, target, parties, rows, until: Date.now() + ROSTER_WATCH_MS, attempts: 0, user: selectedUser };
     log(`레이드 시작 후 참여자 목록 읽기 시작: ${raidShort(famKey)} (${capacity}인, 최대 30초)`);
   }
 
@@ -1346,7 +1348,7 @@
     const confirmed = rows.map(party => party.filter(row => row.reads >= ROSTER_NAME_READS).length);
     log(`레이드 안 참여자 목록 읽기 종료: ${reason} (${confirmed.map(n => `${n}/4`).join(', ')})`);
     rec('roster-finish', { famKey, attempts, confirmed, reason });
-    if (!incomplete || !isAdminModeActive()) return;
+    if (!incomplete || !isAdminModeActive() || target.block.parallelParties) return;
     const rosterNames = target.slots.map(s => s.name).concat(target.block.slots.map(s => s.name));
     const items = [];
     const seen = new Set();
@@ -1545,6 +1547,11 @@
           message.textContent = '같은 난이도의 진행중 레이드가 여러 개예요. 진행중 목록에서 명단을 수정하세요.';
           return;
         }
+        const ownParty = target?.block.parallelParties ? ownParallelParty(target.slots, user) : undefined;
+        if (target?.block.parallelParties && (!ownParty || !chars.some(c => baseAccount(c.user) === user))) {
+          message.textContent = '두 파티 중 본인 파티를 확인하지 못했어요.';
+          return;
+        }
         if (findRosterConflict(chars, target)) {
           message.textContent = '다른 진행중 레이드와 참여 인원이 겹쳐요.';
           return;
@@ -1553,7 +1560,7 @@
         const {abbrName,abbrDiff} = getAbbrRaidTitleParts(variant.name,variant.diff);
         const res = target
           ? await fetchActionOnce('setRaidActualRoster',{sheetId:target.sheetId,blockIndex:target.blockIndex,
-            rawRaidTitle:target.rawRaidTitle,characters:chars},message.textContent)
+            rawRaidTitle:target.rawRaidTitle,characters:chars,...parallelPartyUpdateFields(target.slots,ownParty)},message.textContent)
           : await fetchActionOnce('startScreenTempRaid',{raidName:abbrName,diff:abbrDiff,names,user,capacity:rows.length},message.textContent);
         rec('temp-raid',{famKey:entry.famKey,diff:variant.diff,names,external:rows.length-names.length,
           action:target?'update':'start',status:res.status});
@@ -1565,7 +1572,7 @@
         if (target) {
           confirmLobbyRosterForRun(target);
           const info = getRaidStatusFor(target.sheetId,target.blockIndex,target.rawRaidTitle);
-          if (info) { info.actualRoster = chars; recalcGoldFromStore(); }
+          if (info) { info.actualRoster = ownParty ? parseActualRoster(res.actual) : chars; recalcGoldFromStore(); }
         }
         const me = chars.find(c => baseAccount(c.user) === baseAccount(user));
         if (me && endWatch?.famKey === entry.famKey && (!endWatch.diffKey || endWatch.diffKey === diffKey)) {
@@ -1680,6 +1687,7 @@
   async function readInRaidParty(f) {
     const watch = rosterWatch;
     if (!isAdminModeActive()) { finishRosterWatch('관리자 모드 종료'); return; }
+    if (watch.user !== selectedUser) { finishRosterWatch('본인 선택 변경'); return; }
     if (document.getElementById('shareTempConfirm')) return;
     if (Date.now() >= watch.until) { finishRosterWatch('30초 동안 명단을 확정하지 못함', true); return; }
     const { famKey, target, parties, rows } = watch;
@@ -1715,7 +1723,12 @@
     const names = confirmed.map(row => [...row.names][0]);
     if (names.length !== parties.length * 4 || new Set(names).size !== names.length) return;
     const self = endWatch?.charName;
-    if (self && endWatch.famKey === famKey && !names.includes(self)) {
+    const own = target.block.parallelParties ? names.filter(name => ownCharacterNames().includes(name)) : [];
+    if (target.block.parallelParties && own.length !== 1) {
+      finishRosterWatch('본인 파티를 확정하지 못함', true);
+      return;
+    }
+    if (!target.block.parallelParties && self && endWatch.famKey === famKey && !names.includes(self)) {
       finishRosterWatch('이번 레이드 캐릭터와 인식된 명단이 다름', true);
       return;
     }
@@ -1733,17 +1746,21 @@
     const candidates = inProgressTargets().filter(t => (!famKey || t.famKey === famKey) &&
       (!fixedTarget || (t.sheetId === fixedTarget.sheetId && t.blockIndex === fixedTarget.blockIndex &&
         t.rawRaidTitle === fixedTarget.rawRaidTitle && t.startedAt === fixedTarget.startedAt &&
-        getBlockCapacity(t.block) === names.length)));
+        (t.block.parallelParties ? 4 : getBlockCapacity(t.block)) === names.length)));
     if (!candidates.length) { log('인원 자동 변경 안 함: 이 레이드에 해당하는 진행중 레이드가 없음'); return; }
     const score = t => t.slots.filter(s => names.includes(s.name)).length;
     const target = candidates.sort((a, b) => score(b) - score(a))[0];
     if (candidates.length > 1 && score(target) === 0) { log('인원 자동 변경 안 함: 진행중 레이드가 여럿인데 어느 쪽인지 모름'); return; }
-    const current = target.slots.map(s => s.name);
+    const ownParty = target.block.parallelParties ? ownParallelParty(target.slots) : undefined;
+    if (target.block.parallelParties && (!ownParty || !fixedTarget || names.length !== 4 ||
+        ownParallelParty(fixedTarget.slots) !== ownParty || names.filter(name => ownCharacterNames().includes(name)).length !== 1)) return;
+    const capacity = ownParty ? 4 : getBlockCapacity(target.block);
+    const current = target.slots.filter(s => !ownParty || s.party === ownParty).map(s => s.name);
     if (current.length === names.length && current.every(n => names.includes(n))) { log('인원 변경 없음: 파티가 지금 참여 캐릭터와 같음'); return; }
     // 파티가 정원보다 적게 읽혔는데 지금 참여 캐릭터 중 빠진 사람이 있으면, 진짜 불참인지 글자를 못 읽은 건지 알 수 없다
     // (2026-11-20 무한대로흑화가 안 읽혀 2명으로 바뀐 일) - 저장하지 않고 [화면 인식] 창으로 확인받는다.
     const missing = current.filter(n => !names.includes(n));
-    if (missing.length && names.length < getBlockCapacity(target.block)) {
+    if (missing.length && names.length < capacity) {
       openPartyConfirm(famKey, `파티창에서 안 읽힌 사람: ${missing.join(', ')}`, party.items, target);
       return;
     }
@@ -1755,16 +1772,23 @@
     });
     const users = chars.map(c => base(c.user));
     if (users.some(u => !u) || new Set(users).size !== users.length) { log('인원 자동 변경 안 함: 같은 유저의 캐릭터가 둘 이상이거나 유저를 모름'); setStatus('파티 인원에 같은 유저 캐릭터가 둘 이상이라 자동 변경 안 함', 'warn'); return; }
-    if (chars.length > getBlockCapacity(target.block)) { log(`인원 자동 변경 안 함: 읽은 인원 ${chars.length}명이 정원보다 많음`); return; }
+    if (chars.length > capacity) { log(`인원 자동 변경 안 함: 읽은 인원 ${chars.length}명이 정원보다 많음`); return; }
     const busyElsewhere = findRosterConflict(chars, target);
     if (busyElsewhere) { log('인원 자동 변경 안 함: 다른 진행중 레이드에 있는 사람이 파티에 있음'); setStatus('파티 인원 중 다른 진행중 레이드에 있는 사람이 있어 자동 변경 안 함', 'warn'); return; }
 
-    const result = await saveAction('setRaidActualRoster', { sheetId: target.sheetId, blockIndex: target.blockIndex, rawRaidTitle: target.rawRaidTitle, characters: chars }, {
+    const result = await saveAction('setRaidActualRoster', {
+      sheetId: target.sheetId, blockIndex: target.blockIndex, rawRaidTitle: target.rawRaidTitle, characters: chars,
+      ...parallelPartyUpdateFields(fixedTarget?.slots || target.slots, ownParty)
+    }, {
       errorLabel: '참여 캐릭터 자동 변경', loadingText: '파티 인원으로 참여 캐릭터 변경 중...'
     });
     if (result.status !== 'success') return;
     const info = getRaidStatusFor(target.sheetId, target.blockIndex, target.rawRaidTitle);
-    if (info) { info.actualRoster = chars; recalcGoldFromStore(); }
+    if (info) { info.actualRoster = ownParty ? parseActualRoster(result.actual) : chars; recalcGoldFromStore(); }
+    if (ownParty && endWatch?.famKey === famKey && !endWatch.manual) {
+      const self = chars.find(c => baseAccount(c.user) === selectedUser);
+      if (self) confirmCharacter(endWatch,self.name,'확인한 레이드 파티 명단');
+    }
     renderActiveTabContent();
     refreshOpenRaidProgressModal();
     log(`참여 캐릭터 자동 변경: ${names.join(', ')}`);
