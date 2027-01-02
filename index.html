@@ -5743,9 +5743,8 @@
           let alreadyInLabel = '';
           if (existingInstance) {
             const existingRaid = getBlockRaidRow(existingInstance.raidTitle);
-            const raidName = RAID_SHORT_NAME[famKey] || existingRaid?.abbr || existingRaid?.name || '같은 레이드';
-            const { abbrDiff } = getAbbrRaidTitleParts(existingRaid?.name || raidName, existingRaid?.diff);
-            alreadyInLabel = `이미 참여 · ${[raidName, abbrDiff].filter(Boolean).join(' ')}`;
+            const { abbrDiff } = getAbbrRaidTitleParts(existingRaid?.name, existingRaid?.diff);
+            alreadyInLabel = abbrDiff ? `${abbrDiff} 편성됨` : '이미 편성됨';
           }
 
           let warn = "";
