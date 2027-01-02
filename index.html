@@ -652,12 +652,6 @@
 
       <div class="space-y-3 overflow-y-auto modal-scroll pr-1.5 flex-1">
         <div id="addBlockCapacitySection" class="hidden space-y-2">
-          <div id="addBlockParallelControls" class="hidden space-y-2">
-            <label class="flex items-center gap-2 text-sm text-gray-200">
-              <input id="addBlockParallel" type="checkbox" onchange="toggleAddBlockParallel(this.checked)" class="accent-cyan-500">
-              4인 레이드 2파티 동시 진행
-            </label>
-          </div>
           <div id="addBlockPartyTabs" class="hidden grid grid-cols-2 gap-2">
             <button type="button" onclick="selectAddBlockParty(0)" class="rounded border border-gray-700 p-2 text-xs"></button>
             <button type="button" onclick="selectAddBlockParty(1)" class="rounded border border-gray-700 p-2 text-xs"></button>
@@ -3764,7 +3758,6 @@
       addBlockParties = target.expectedParties?.map(names => new Set(names)) || null;
       addBlockPartyIndex = addBlockParties ? visibleParallelParty(block, blockIndex, effective.slots) - 1 : 0;
       if (addBlockParties && Array.isArray(preselectedNames)) addBlockParties[addBlockPartyIndex] = new Set(preselectedNames);
-      document.getElementById('addBlockParallelControls').classList.add('hidden');
       document.getElementById('addBlockPartyTabs').classList.toggle('hidden', !addBlockParties);
       setAddBlockModalMode(true);
       if (addBlockParties) document.getElementById('addBlockModalDesc').textContent =
@@ -5780,6 +5773,13 @@
       ) || null;
     }
 
+    function scheduledDifficultyLabel(instance) {
+      if (!instance) return '';
+      const row = getBlockRaidRow(instance.raidTitle);
+      const { abbrDiff } = getAbbrRaidTitleParts(row?.name, row?.diff);
+      return abbrDiff ? `${abbrDiff} 편성됨` : '이미 편성됨';
+    }
+
     // 같은 모드에서 입장 가능한 보상 상위 난이도가 있는지 판정한다.
     function hasHigherRewardDifficulty(power, famKey, currentRow) {
       return !!(famKey && currentRow && raidInfoData.some(row =>
@@ -5801,12 +5801,7 @@
           const isCurrent = c.name === currentCharName;
 
           const existingInstance = (!isCurrent && famKey) ? findFamilyInstance(c.name, famKey, exceptSlotUid) : null;
-          let alreadyInLabel = '';
-          if (existingInstance) {
-            const existingRaid = getBlockRaidRow(existingInstance.raidTitle);
-            const { abbrDiff } = getAbbrRaidTitleParts(existingRaid?.name, existingRaid?.diff);
-            alreadyInLabel = abbrDiff ? `${abbrDiff} 편성됨` : '이미 편성됨';
-          }
+          const alreadyInLabel = scheduledDifficultyLabel(existingInstance);
 
           let warn = "";
           {
@@ -6475,8 +6470,6 @@
       addBlockSelectedChars = new Set();
       addBlockParties = null;
       addBlockPartyIndex = 0;
-      document.getElementById('addBlockParallel').checked = false;
-      document.getElementById('addBlockParallelControls').classList.add('hidden');
       document.getElementById('addBlockPartyTabs').classList.add('hidden');
 
       if (!name || !diff) {
@@ -6496,8 +6489,10 @@
         if (m) cap = parseInt(m[1], 10);
       }
       addBlockCurrentCap = cap;
-      document.getElementById('addBlockParallelControls').classList.toggle('hidden',
-        cap !== 4 || addBlockTargetSheet === TEMP_RAID_SHEET_ID_JS);
+      if (cap === 4 && addBlockTargetSheet !== TEMP_RAID_SHEET_ID_JS) {
+        addBlockParties = [addBlockSelectedChars, new Set()];
+        document.getElementById('addBlockPartyTabs').classList.remove('hidden');
+      }
 
       // 어느 조든 한 사람(본/부 계정 포함)당 최대 1명(toggleAddBlockChar). 그 외에는 자유 선택이라 조원이 아닌 유저도
       // 넣을 수 있고 일부만 골라도 된다(겹치는 인원은 진행중 중복 검사가 막는다). 새 유저는 그 조 인원에 합류한다.
@@ -6505,18 +6500,9 @@
       const family = getRaidFamilyKey(name);
       const cands = basePool.sort(byPower).map(c => {
         const existing = family ? findFamilyInstance(c.name, family, null) : null;
-        let assignment = '';
-        if (existing) {
-          const existingRaid = getBlockRaidRow(existing.raidTitle);
-          const shortName = RAID_SHORT_NAME[family] || name;
-          const { abbrDiff } = getAbbrRaidTitleParts(existingRaid?.name || name, existingRaid?.diff);
-          assignment = [shortName, abbrDiff, '편성됨'].filter(Boolean).join(' ');
-        }
-        return { c, powerWarn: powerWarning(c, row), assignment };
+        return { c, powerWarn: powerWarning(c, row), assignment: scheduledDifficultyLabel(existing) };
       });
       window.__addBlockAllCands = cands;
-
-      addBlockSelectedChars = new Set();
 
       const searchInput = document.getElementById('addBlockSearchInput');
       if (searchInput) searchInput.value = '';
@@ -6527,17 +6513,6 @@
       section.classList.remove('hidden');
       renderAddBlockFilteredList(cands);
       updateAddBlockConfirmState();
-    }
-
-    function toggleAddBlockParallel(enabled) {
-      if (!enabled && addBlockParties) addBlockSelectedChars = addBlockParties[0];
-      addBlockParties = enabled ? [addBlockSelectedChars, new Set()] : null;
-      if (enabled) selectAddBlockParty(0);
-      else {
-        document.getElementById('addBlockPartyTabs').classList.add('hidden');
-        renderAddBlockFilteredList(filterCurrentAddBlockList());
-        updateAddBlockConfirmState();
-      }
     }
 
     function selectAddBlockParty(index) {
@@ -6686,18 +6661,15 @@
           tab.classList.toggle('text-cyan-300', active);
           tab.classList.toggle('bg-cyan-950/40', active);
         });
-        if (addBlockEditTarget) {
-          const names = addBlockParties.flatMap(party => [...party]);
-          const tooMany = addBlockParties.some(party => party.size > 4);
-          const tooFew = !addBlockParties.some(party => party.size >= 2);
-          const duplicate = addBlockHasDuplicateUser(names);
-          btn.disabled = tooMany || tooFew || duplicate;
-          btn.textContent = tooMany ? '파티당 최대 4명까지 가능합니다' :
-            tooFew ? '한 파티에 최소 2명을 선택해 주세요' : duplicate ? '같은 유저 캐릭터가 2명 이상 선택됨' : `${names.length}명으로 변경`;
-        } else {
-          btn.disabled = addBlockParties.some(party => !party.size || party.size > 4);
-          btn.textContent = btn.disabled ? '두 파티에 각각 캐릭터를 선택해 주세요' : '4인 2파티 일정 추가';
-        }
+        const names = addBlockParties.flatMap(party => [...party]);
+        const tooMany = addBlockParties.some(party => party.size > 4);
+        const tooFew = !addBlockParties.some(party => party.size >= 2);
+        const duplicate = addBlockHasDuplicateUser(names);
+        btn.disabled = tooMany || tooFew || duplicate;
+        btn.textContent = tooMany ? '파티당 최대 4명까지 가능합니다' :
+          tooFew ? '한 파티에 최소 2명을 선택해 주세요' : duplicate ? '같은 유저 캐릭터가 2명 이상 선택됨' :
+          addBlockEditTarget ? `${names.length}명으로 변경` :
+          addBlockParties.every(party => party.size) ? '4인 2파티 일정 추가' : `${names.length}명으로 레이드 추가`;
         return;
       }
 
@@ -6763,22 +6735,22 @@
 
     async function confirmAddBlock() {
       if (addBlockEditTarget) return confirmActualRosterEdit();
-      if (!addBlockCurrentRaid || (addBlockParties
-        ? addBlockParties.some(party => !party.size || party.size > 4)
-        : addBlockSelectedChars.size < minBlockChars())) return;
+      const btn = document.getElementById('addBlockConfirmBtn');
+      if (!addBlockCurrentRaid || btn.disabled) return;
 
       const toCharacter = name => {
         const c = characterPoolData.find(x => x.name === name);
         return { user: c ? c.user : '', name: name };
       };
-      const chars = Array.from(addBlockSelectedChars, toCharacter);
       // 시트에 써온 유저-컬럼 순서에 맞춰 써야 다른 블록과 컬럼이 덜 어긋난다(그 시트에 없던 유저는 뒤로).
       const order = (sheetsDataStore[addBlockTargetSheet] && sheetsDataStore[addBlockTargetSheet].users) || [];
       const rank = c => {
         const i = order.indexOf(baseAccount(c.user));
         return i === -1 ? order.length : i;
       };
-      chars.sort((a, b) => rank(a) - rank(b));
+      const orderedChars = names => Array.from(names, toCharacter).sort((a, b) => rank(a) - rank(b));
+      const parties = addBlockParties?.filter(party => party.size).map(orderedChars);
+      const chars = parties ? parties.flat() : orderedChars(addBlockSelectedChars);
       const raid = addBlockCurrentRaid;
       const { abbrName, abbrDiff } = getAbbrRaidTitleParts(raid.name, raid.diff);
 
@@ -6794,17 +6766,14 @@
       // 실패해도 다시 누를 수 있게 요청이 끝날 때까지 모달을 열어두고 확정 버튼만 잠근다(keepInputOnFail).
       // "새 그룹에 추가"와 중복 방지(같은 레이드+캐릭터 구성이면 기존 블록으로 성공 처리)는 서버(addBlockWithDedup)가
       // 한 번에 처리해서, 재시도로 응답이 유실돼도 빈 시트나 중복 블록이 남지 않는다.
-      const btn = document.getElementById('addBlockConfirmBtn');
-      if (btn) btn.disabled = true;
+      btn.disabled = true;
 
       const result = await saveAction('addBlock', {
         sheetId: addBlockTargetSheet,
         raidName: abbrName,
         diff: abbrDiff,
         requestedBy: selectedUser,
-        ...(addBlockParties
-          ? { parties: addBlockParties.map(party => Array.from(party, toCharacter).sort((a,b) => rank(a) - rank(b))) }
-          : { characters: chars }),
+        ...(parties?.length === 2 ? { parties } : { characters: chars }),
         startNow: addBlockTargetSheet === TEMP_RAID_SHEET_ID_JS
       }, { errorLabel: '블록 추가', loadingText: '레이드 블록 추가 중...', keepInputOnFail: true });
 
