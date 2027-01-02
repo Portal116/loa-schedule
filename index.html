@@ -657,10 +657,10 @@
               <input id="addBlockParallel" type="checkbox" onchange="toggleAddBlockParallel(this.checked)" class="accent-cyan-500">
               4인 레이드 2파티 동시 진행
             </label>
-            <div id="addBlockPartyTabs" class="hidden grid grid-cols-2 gap-2">
-              <button type="button" onclick="selectAddBlockParty(0)" class="rounded border border-gray-700 p-2 text-xs"></button>
-              <button type="button" onclick="selectAddBlockParty(1)" class="rounded border border-gray-700 p-2 text-xs"></button>
-            </div>
+          </div>
+          <div id="addBlockPartyTabs" class="hidden grid grid-cols-2 gap-2">
+            <button type="button" onclick="selectAddBlockParty(0)" class="rounded border border-gray-700 p-2 text-xs"></button>
+            <button type="button" onclick="selectAddBlockParty(1)" class="rounded border border-gray-700 p-2 text-xs"></button>
           </div>
           <div class="flex items-center justify-between">
             <span class="text-xs font-semibold text-gray-400"><span id="addBlockListLabel">캐릭터 선택</span> <span id="addBlockSelectedCount" class="text-yellow-400 font-mono"></span></span>
@@ -1808,7 +1808,7 @@
     let addBlockTargetSheet = 'Main_8Man'; // 블록 추가 모달의 "추가할 조" 선택값 (기본값 = 열었을 때의 현재 탭)
     let addBlockEditTarget = null;       // 진행중 레이드 [인원 변경]으로 열었을 때의 대상 블록(그 외에는 null = 레이드 추가)
     const ADD_BLOCK_NEW_GROUP_VALUE = '__new_group__'; // "새 그룹에 추가" 옵션 식별용 특수 값
-    const minBlockChars = () => addBlockCurrentCap === 1 || addBlockEditTarget?.party ? 1 : 2;
+    const minBlockChars = () => addBlockCurrentCap === 1 ? 1 : 2;
     const ADD_BLOCK_UNSELECTED_VALUE = '__unselected__'; // "조를 선택해 주세요" 옵션 식별용 특수 값
     let goldEligibleCharNames = new Set();
     let attendanceData = [];          // Attendance 시트 원본
@@ -3353,7 +3353,7 @@
 
     function switchParallelParty(sheetId, index, party) {
       const block = sheetsDataStore[sheetId]?.blocks[index];
-      if (!block?.parallelParties) return;
+      if (!block || !getEffectiveBlockSlots(sheetId, index, block.rawTitle).parallelParties) return;
       parallelPartyViews.set(parallelPartyViewKey(block, index), party);
       renderActiveTabContent();
       refreshOpenRaidProgressModal();
@@ -3747,35 +3747,38 @@
     // [인원 변경] - 레이드 추가 창을 "참여 캐릭터 변경" 모드로 연다(규칙은 레이드 추가와 동일, 지금 참여캐릭 미리 선택).
     // preselectedNames를 주면(화면 인식 결과) 지금 참여캐릭 대신 그 캐릭터들을 미리 선택한다.
     function openActualRosterEditor(preselectedNames) {
-      if (!activeProgressTarget) return;
+      if (!activeProgressTarget || !isAdminModeActive()) return;
       const target = { ...activeProgressTarget };
       const { sheetId, blockIndex, rawRaidTitle } = target;
       const block = (sheetsDataStore[sheetId] && sheetsDataStore[sheetId].blocks[blockIndex]) || null;
       if (!block) return;
 
       const effective = getEffectiveBlockSlots(sheetId, blockIndex, rawRaidTitle);
-      const preselected = Array.isArray(preselectedNames)
-        ? preselectedNames
-        : effective.slots.filter(s => !block.parallelParties ||
-          s.party === visibleParallelParty(block, blockIndex, effective.slots)).map(s => s.name);
-      if (block.parallelParties) target.party = visibleParallelParty(block, blockIndex, effective.slots);
+      if (effective.parallelParties || getBlockCapacity(block) === 4) {
+        target.expectedParties = [1, 2].map(party =>
+          effective.slots.filter(slot => (slot.party || 1) === party).map(slot => slot.name));
+      }
 
       closeRaidProgressModal();
       addBlockEditTarget = target;
-      addBlockParties = null;
+      addBlockParties = target.expectedParties?.map(names => new Set(names)) || null;
+      addBlockPartyIndex = addBlockParties ? visibleParallelParty(block, blockIndex, effective.slots) - 1 : 0;
+      if (addBlockParties && Array.isArray(preselectedNames)) addBlockParties[addBlockPartyIndex] = new Set(preselectedNames);
       document.getElementById('addBlockParallelControls').classList.add('hidden');
+      document.getElementById('addBlockPartyTabs').classList.toggle('hidden', !addBlockParties);
       setAddBlockModalMode(true);
-      if (target.party) document.getElementById('addBlockModalTitle').textContent = `${target.party}파티 참여 캐릭터 변경`;
+      if (addBlockParties) document.getElementById('addBlockModalDesc').textContent =
+        '두 파티의 실제 참여 인원을 한 번에 저장합니다. 다른 파티에 있는 캐릭터를 선택하면 이 파티로 이동합니다.';
       addBlockTargetSheet = sheetId;
       addBlockCurrentRaid = { name: block.title, diff: '' }; // 확정 버튼 검사(레이드 선택 여부) 통과용
-      addBlockCurrentCap = target.party ? 4 : getBlockCapacity(block);
-      addBlockSelectedChars = new Set(preselected);
+      addBlockCurrentCap = addBlockParties ? 4 : getBlockCapacity(block);
+      addBlockSelectedChars = addBlockParties ? addBlockParties[addBlockPartyIndex] :
+        new Set(Array.isArray(preselectedNames) ? preselectedNames : effective.slots.map(s => s.name));
 
       // 지금 명단(미리 선택된 캐릭터)을 맨 위에 둔다.
       const selectedFirst = c => (addBlockSelectedChars.has(c.name) ? 0 : 1);
       const cands = characterPoolData
-        .filter(c => !hiddenCharNames.has(c.name) || addBlockSelectedChars.has(c.name))
-        .filter(c => !target.party || !effective.slots.some(s => s.party !== target.party && baseAccount(s.user) === baseAccount(c.user)))
+        .filter(c => !hiddenCharNames.has(c.name) || addBlockSelectedChars.has(c.name) || addBlockParties?.some(party => party.has(c.name)))
         .slice().sort((a, b) => selectedFirst(a) - selectedFirst(b) || byPower(a,b))
         .map(c => ({ c, powerWarn:powerWarning(c,getBlockRaidRow(block.title)) }));
       window.__addBlockAllCands = cands;
@@ -3794,15 +3797,17 @@
 
     async function confirmActualRosterEdit() {
       const target = addBlockEditTarget;
-      if (!target || addBlockSelectedChars.size < minBlockChars()) return;
+      if (!target || !isAdminModeActive() || document.getElementById('addBlockConfirmBtn').disabled) return;
       const { sheetId, blockIndex, rawRaidTitle } = target;
 
       const effective = getEffectiveBlockSlots(sheetId, blockIndex, rawRaidTitle);
-      const chars = Array.from(addBlockSelectedChars).map(name => {
+      const toCharacter = name => {
         const c = characterPoolData.find(x => x.name === name);
         const slot = effective.slots.find(s => s.name === name);
         return { user: c ? c.user : (slot ? slot.user : ''), name };
-      });
+      };
+      const parties = addBlockParties?.map(party => Array.from(party, toCharacter));
+      const chars = parties ? parties.flat() : Array.from(addBlockSelectedChars, toCharacter);
 
       // 새로 들어온 사람이 진행중인 다른 레이드에 있으면 막는다(진행 시작 때의 겹침 검사와 같은 규칙).
       const overlapping = findRosterConflict(chars, { sheetId, blockIndex, rawRaidTitle });
@@ -3815,8 +3820,8 @@
       const btn = document.getElementById('addBlockConfirmBtn');
       if (btn) btn.disabled = true;
       const result = await saveAction('setRaidActualRoster', {
-        sheetId, blockIndex, rawRaidTitle, characters: chars,
-        ...parallelPartyUpdateFields(effective.slots, target.party)
+        sheetId, blockIndex, rawRaidTitle,
+        ...(parties ? { parties, expectedParties: target.expectedParties } : { characters: chars })
       }, {
         errorLabel: '참여 캐릭터 변경', loadingText: '인원 변경 중...', keepInputOnFail: true
       });
@@ -3826,7 +3831,7 @@
       }
 
       const info = getRaidStatusFor(sheetId, blockIndex, rawRaidTitle);
-      if (info) info.actualRoster = target.party ? parseActualRoster(result.actual) : chars;
+      if (info) info.actualRoster = parseActualRoster(result.actual);
       recalcGoldFromStore();
       closeAddBlockModal(); // 편집 모드면 진행중 레이드 창으로 돌아가서 바뀐 명단을 보여준다
       renderActiveTabContent();
@@ -4076,7 +4081,7 @@
 
     // ─── 화면 공유(게임 창 읽기) ───────────────────────────────
     // 기능 본체는 raid-share(.dev).js에 따로 두고 처음 누를 때만 불러온다(평소 페이지 로딩/파싱 비용 없음).
-    const RAID_SHARE_SRC = 'raid-share.js?v=2';
+    const RAID_SHARE_SRC = 'raid-share.js?v=3';
     let raidShareScriptPromise = null;
     // 화면 공유를 지원하는 브라우저(PC 크롬/엣지 등)에서만 버튼을 보인다 - 모바일/태블릿 브라우저는 숨김.
     (function () {
@@ -4188,7 +4193,7 @@
       }
 
       if (rosterEl) {
-        if (block?.parallelParties) {
+        if (block && effective.parallelParties) {
           const party = visibleParallelParty(block, blockIndex, rosterSlots);
           rosterEl.innerHTML = renderParallelPartyTabs(block, blockIndex, rosterSlots) +
             renderRaidProgressRosterRows(rosterSlots.filter(slot => slot.party === party), isInProgress, true);
@@ -5671,10 +5676,10 @@
           party: o.party,
           goldStatus: getCharRaidGoldStatus(o.name, block ? block.title : '') });
       });
-      const nameKey = list => list.map(x => x.name).sort().join(',');
+      const rosterKey = list => JSON.stringify(list.map(x => [x.name, x.party || 0]).sort());
       return {
-        slots, parallelParties: !!block?.parallelParties,
-        differsFromDefault: nameKey(roster) !== nameKey(defaults)
+        slots, parallelParties: !!block?.parallelParties || roster.some(slot => slot.party),
+        differsFromDefault: rosterKey(roster) !== rosterKey(defaults)
       };
     }
 
@@ -6610,7 +6615,7 @@
                   <span>${c.name}</span>
                   ${x.powerWarn ? '<span class="text-xs text-amber-400">'+x.powerWarn+'</span>' : ''}
                   ${x.assignment ? `<span class="text-xs text-blue-300">${escapeHtml(x.assignment)}</span>` : ''}
-                  ${otherAddBlockParty(c) ? `<span class="text-xs text-gray-400">${2 - addBlockPartyIndex}파티 선택됨</span>` : ''}
+                  ${otherAddBlockParty(c) ? `<span class="text-xs text-gray-400">${2 - addBlockPartyIndex}파티${addBlockEditTarget ? ' · 선택 시 이동' : ' 선택됨'}</span>` : ''}
                 </div>
               </div>
             </div>
@@ -6630,7 +6635,8 @@
       } else {
         // 유저당 최대 1명 - 같은 유저(본/부 계정 포함)의 다른 캐릭터를 이미 골랐으면 새로 고른 캐릭터로 바꾼다.
         const c = characterPoolData.find(x => x.name === name);
-        if (otherAddBlockParty(c)) {
+        const inOtherParty = otherAddBlockParty(c);
+        if (inOtherParty && !addBlockEditTarget) {
           customAlert('이미 다른 파티에 있는 유저입니다. 그 파티에서 먼저 해제해 주세요.');
           return;
         }
@@ -6643,6 +6649,11 @@
         if (sameUserChars.length === 0 && addBlockSelectedChars.size >= addBlockCurrentCap) {
           customAlert(`이 레이드는 최대 ${addBlockCurrentCap}명까지만 가능합니다.`);
           return;
+        }
+        if (inOtherParty) {
+          const other = addBlockParties[1 - addBlockPartyIndex];
+          characterPoolData.filter(candidate => other.has(candidate.name) && baseAccount(candidate.user) === baseUser)
+            .forEach(candidate => other.delete(candidate.name));
         }
         sameUserChars.forEach(n => addBlockSelectedChars.delete(n));
         addBlockSelectedChars.add(name);
@@ -6675,8 +6686,18 @@
           tab.classList.toggle('text-cyan-300', active);
           tab.classList.toggle('bg-cyan-950/40', active);
         });
-        btn.disabled = addBlockParties.some(party => !party.size || party.size > 4);
-        btn.textContent = btn.disabled ? '두 파티에 각각 캐릭터를 선택해 주세요' : '4인 2파티 일정 추가';
+        if (addBlockEditTarget) {
+          const names = addBlockParties.flatMap(party => [...party]);
+          const tooMany = addBlockParties.some(party => party.size > 4);
+          const tooFew = !addBlockParties.some(party => party.size >= 2);
+          const duplicate = addBlockHasDuplicateUser(names);
+          btn.disabled = tooMany || tooFew || duplicate;
+          btn.textContent = tooMany ? '파티당 최대 4명까지 가능합니다' :
+            tooFew ? '한 파티에 최소 2명을 선택해 주세요' : duplicate ? '같은 유저 캐릭터가 2명 이상 선택됨' : `${names.length}명으로 변경`;
+        } else {
+          btn.disabled = addBlockParties.some(party => !party.size || party.size > 4);
+          btn.textContent = btn.disabled ? '두 파티에 각각 캐릭터를 선택해 주세요' : '4인 2파티 일정 추가';
+        }
         return;
       }
 
@@ -6713,9 +6734,9 @@
     }
 
     // 유저당 1명(본/부 계정 포함) 위반 여부 - 클릭 선택은 toggleAddBlockChar가 교체해 주지만 미리 선택해서 열면 겹칠 수 있다.
-    function addBlockHasDuplicateUser() {
+    function addBlockHasDuplicateUser(names = addBlockSelectedChars) {
       const seen = new Set();
-      for (const n of addBlockSelectedChars) {
+      for (const n of names) {
         const c = characterPoolData.find(x => x.name === n);
         const base = c ? baseAccount(c.user) : '';
         if (!base) continue;

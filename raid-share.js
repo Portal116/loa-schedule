@@ -1285,10 +1285,11 @@
     return raidStatusData.filter(s => s.status === '진행중').map(s => {
       const block = sheetsDataStore[s.sheetId] && sheetsDataStore[s.sheetId].blocks[s.blockIndex];
       if (!block) return null;
+      const { slots, parallelParties } = getEffectiveBlockSlots(s.sheetId, s.blockIndex, s.rawRaidTitle);
       return {
-        sheetId: s.sheetId, blockIndex: s.blockIndex, rawRaidTitle: s.rawRaidTitle, block,
+        sheetId: s.sheetId, blockIndex: s.blockIndex, rawRaidTitle: s.rawRaidTitle, block: { ...block, parallelParties },
         famKey: getRaidFamilyKey(block.title),
-        slots: getEffectiveBlockSlots(s.sheetId, s.blockIndex, s.rawRaidTitle).slots,
+        slots,
         startedAt: s.startedAt
       };
     }).filter(Boolean);
