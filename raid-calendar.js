@@ -28,6 +28,13 @@ const RaidCalendar = (() => {
     if (!Number.isFinite(midnight.getTime()) || midnight.toISOString().slice(0, 10) !== date || Number(hour) > 23) return NaN;
     return Date.parse(`${date}T${hour.padStart(2, '0')}:${minute}:${second}${offset}`);
   }
+
+  function maintenanceState(enabled, value, now = Date.now()) {
+    if (String(enabled).trim().toUpperCase() !== 'TRUE') return { active: false, startAt: null };
+    const parsed = clearTimestamp(value);
+    const startAt = Number.isFinite(parsed) ? parsed : null;
+    return { active: startAt === null || now >= startAt, startAt };
+  }
   const weekdayNameToIndex = name => ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일']
     .indexOf(String(name || '').trim());
 
@@ -49,5 +56,5 @@ const RaidCalendar = (() => {
   const attendanceDate = (sheetId, actual, planned) => sheetId === 'Temp_Raid' ? '' : storedDate(actual) || planned || '';
   const futureAnchor = (anchor, now) => /^\d{4}-\d{2}-\d{2}$/.test(anchor) && anchor > week(now).slice(1);
 
-  return { normalizeDiff, week, clearTimestamp, weekdayNameToIndex, dateOnWeekday, scheduledDate, storedDate, attendanceDate, futureAnchor };
+  return { normalizeDiff, week, clearTimestamp, maintenanceState, weekdayNameToIndex, dateOnWeekday, scheduledDate, storedDate, attendanceDate, futureAnchor };
 })();

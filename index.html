@@ -297,6 +297,13 @@
     </div>
   </header>
 
+  <aside id="scheduledMaintenanceNotice" class="hidden bg-amber-500/15 border-b border-amber-600/40">
+    <div class="max-w-7xl mx-auto px-3 sm:px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-amber-300">
+      <span id="scheduledMaintenanceMessage" role="status"></span>
+      <button type="button" class="shrink-0 px-2 py-1 rounded border border-amber-600/50" onclick="document.getElementById('scheduledMaintenanceNotice').classList.add('hidden')">닫기</button>
+    </div>
+  </aside>
+
   <!-- 점검 중 인증된 관리자 화면에 Config의 공지문구를 표시한다. -->
   <div id="maintenanceBanner" class="hidden bg-amber-500/15 border-b border-amber-600/40">
     <div class="max-w-7xl mx-auto px-3 sm:px-4 py-2.5 flex items-center gap-2 text-xs text-amber-300">
@@ -1572,7 +1579,7 @@
     </div>
   </div>
 
-  <script src="raid-calendar.js?v=2"></script>
+  <script src="raid-calendar.js?v=3"></script>
   <script src="raid-policy.js?v=2"></script>
   <script src="raid-rules.js?schema=8"></script>
   <script src="raid-ocr.js?v=1"></script>
@@ -1812,7 +1819,7 @@
     let activeProgressTarget = null;  // 진행/완료 모달이 대상으로 하는 블록 정보
     // 자동 팝업 중복 방지 - 이미 띄운 진행중 건은 같은 건이 유지되는 동안 다시 띄우지 않는다.
     let lastAutoPopupKey = null;
-    let siteConfig = { maintenanceMode: false, noticeText: '', subGroupList: [], subGroupDays: {}, raidWeekAnchor: '', poolLastSyncedAt: '', appVersion: '', feastStatus: null };  // Config 시트 원본
+    let siteConfig = { maintenanceMode: false, maintenanceStartAt: null, noticeText: '', subGroupList: [], subGroupDays: {}, raidWeekAnchor: '', poolLastSyncedAt: '', appVersion: '', feastStatus: null };  // Config 시트 원본
     let suggestionsData = [];         // Suggestions 시트 원본
     // 시트별로 편성 인스턴스를 나눠 보관한다. 한 시트만 다시 받아도 골드 재계산이 가능해진다.
     let allRaidInstancesBySheet = {};
@@ -1970,6 +1977,7 @@
     // 다른 탭/앱에 갔다 돌아왔을 때 마지막 전체 갱신 후 일정 시간이 지났으면 다시 받는다.
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState !== 'visible') return;
+      renderScheduledMaintenanceNotice();
       if (Date.now() - lastFullSyncAt < FULL_REFRESH_MS) return;
       fetchSheetData();
     });
@@ -2270,6 +2278,7 @@
       } else {
         maintenanceAuthorized = false;
       }
+      renderMaintenanceBanner();
       return rows;
     }
 
@@ -5456,10 +5465,12 @@
     // 재배포 없이 시트 값만 바꿔 동작(점검 배너 등)을 조정하는 설정 시트. 없거나 비어 있으면 기본값.
     // '서브그룹_목록' 키가 없을 때의 기본값.
     const DEFAULT_SUB_GROUP_LIST = ['Sub_Group1', 'Sub_Group2', 'Sub_Group3', 'Sub_Group4'];
+    let maintenanceStartTimer;
+    let displayedMaintenanceStart = null;
 
     function parseSiteConfig(rows) {
-      siteConfig = { maintenanceMode: false, noticeText: '', subGroupList: [...DEFAULT_SUB_GROUP_LIST], subGroupDays: {}, raidWeekAnchor: '', poolLastSyncedAt: '', appVersion: '', feastStatus: null };
-      if (!rows || rows.length < 2) { rebuildSheetConfig(); return; }
+      siteConfig = { maintenanceMode: false, maintenanceStartAt: null, noticeText: '', subGroupList: [...DEFAULT_SUB_GROUP_LIST], subGroupDays: {}, raidWeekAnchor: '', poolLastSyncedAt: '', appVersion: '', feastStatus: null };
+      if (!rows || rows.length < 2) { rebuildSheetConfig(); syncMaintenanceStart(); return; }
 
       const map = {};
       for (let r = 1; r < rows.length; r++) {
@@ -5469,7 +5480,9 @@
         if (key) map[key] = val;
       }
 
-      siteConfig.maintenanceMode = (map['점검모드'] || '').toUpperCase() === 'TRUE';
+      const maintenance = RaidCalendar.maintenanceState(map['점검모드'], map['점검시작시각']);
+      siteConfig.maintenanceMode = maintenance.active;
+      siteConfig.maintenanceStartAt = maintenance.startAt;
       siteConfig.noticeText = map['공지문구'] || '';
       siteConfig.raidWeekAnchor = map['현재레이드주차'] || '';
       siteConfig.poolLastSyncedAt = map['캐릭터풀_최종갱신'] || ''; // Sync.gs updateCharacterPool_ 가 매시간 성공 시 갱신
@@ -5493,6 +5506,48 @@
       });
 
       rebuildSheetConfig();
+      syncMaintenanceStart();
+    }
+
+    function renderScheduledMaintenanceNotice() {
+      const { maintenanceMode, maintenanceStartAt: startAt } = siteConfig;
+      const notice = document.getElementById('scheduledMaintenanceNotice');
+      if (maintenanceMode || startAt === null || startAt <= Date.now()) {
+        notice.classList.add('hidden');
+        return;
+      }
+      if (displayedMaintenanceStart === startAt || document.hidden) return;
+      notice.classList.add('hidden');
+      displayedMaintenanceStart = startAt;
+      const key = `loa_maintenance_notice_${startAt}`;
+      try {
+        if (localStorage.getItem(key)) return;
+        localStorage.setItem(key, 'shown');
+      } catch (_) {
+        // 저장을 사용할 수 없는 경우에는 열린 화면에서 한 번만 표시한다.
+      }
+      const label = new Intl.DateTimeFormat('ko-KR', {
+        timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', weekday: 'short',
+        hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+      }).format(startAt);
+      document.getElementById('scheduledMaintenanceMessage').textContent =
+        `${label}부터 사이트 수정으로 잠시 이용이 중단됩니다.`;
+      notice.classList.remove('hidden');
+    }
+
+    function syncMaintenanceStart() {
+      clearTimeout(maintenanceStartTimer);
+      renderScheduledMaintenanceNotice();
+      const { maintenanceMode, maintenanceStartAt: startAt } = siteConfig;
+      if (maintenanceMode || startAt === null) return;
+      const delay = Math.min(2147483647, Math.max(0, startAt - Date.now()));
+      maintenanceStartTimer = setTimeout(() => {
+        if (Date.now() < startAt) { syncMaintenanceStart(); return; }
+        siteConfig.maintenanceMode = true;
+        renderScheduledMaintenanceNotice();
+        if (!isAdminModeActive()) renderMaintenanceScreen();
+        void pollRaidStatusAndVersion();
+      }, delay);
     }
 
     // Config '앱버전'이 로드된 APP_VERSION과 다르면(운영 배포 후 새로고침 안 한 옛 탭) 새로고침을 유도한다 -
@@ -5513,7 +5568,7 @@
       if (!banner) return;
 
       const textEl = document.getElementById('maintenanceBannerText');
-      if (!siteConfig.maintenanceMode || !siteConfig.noticeText) {
+      if (!siteConfig.maintenanceMode || !canOpenMaintenance() || !siteConfig.noticeText) {
         banner.classList.add('hidden');
         return;
       }
@@ -5533,6 +5588,7 @@
       document.getElementById('dashboardHeader').classList.add('hidden');
       main.classList.add('hidden');
       document.querySelectorAll('.js-modal:not(#customPromptModal):not(#customAlertModal)').forEach(modal => modal.classList.add('hidden'));
+      document.getElementById('raidOrderDialog').close();
       document.body.style.overflow = '';
       screen.classList.remove('hidden');
       drawIcons();
