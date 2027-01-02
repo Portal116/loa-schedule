@@ -920,7 +920,7 @@
       <h2 id="raidOrderTitle" class="text-base font-bold">레이드 순서 조정</h2>
       <button type="button" class="text-gray-300 px-2" aria-label="닫기" onclick="document.getElementById('raidOrderDialog').close()">✕</button>
     </div>
-    <div class="raid-order-grid raid-order-head"><span>레이드</span><span>계정 변경 <small class="text-gray-400">· 쉬는 판은 본계 기준</small></span><span>쉬는 사람</span></div>
+    <div class="raid-order-grid raid-order-head"><span>레이드</span><span>계정 변경</span><span>쉬는 사람</span></div>
     <div id="raidOrderRows" class="overflow-y-auto" style="max-height: calc(100vh - 240px)" ondragstart="startRaidOrderDrag(event)" ondragover="overRaidOrderDrag(event)" ondragleave="leaveRaidOrderDrag(event)" ondragend="endRaidOrderDrag()" ondrop="dropRaidOrder(event)"></div>
     <div class="px-5 py-4 flex items-center justify-between gap-4">
       <p id="raidOrderMessage" role="status" class="text-sm text-amber-300"></p>
@@ -6143,10 +6143,6 @@
       const changes = blocks.map(() => []);
       const breaks = blocks.map(() => []);
       const accountNames = { 본: '본계', 부: '부계', 환: '환수사 계정', 워: '워로드 계정' };
-      const mainAccounts = new Map();
-      for (const account of pool.values()) {
-        if (account?.endsWith('(본)')) mainAccounts.set(baseAccount(account), account);
-      }
       blocks.forEach(({ cells: [owners, roster] }, index) => {
         const seen = new Set();
         roster.slice(1, 9).forEach((name, slot) => {
@@ -6168,20 +6164,15 @@
         for (let index = participation[0].index + 1; index < blocks.length; index++) {
           if (!attending.has(index)) breaks[index].push(person);
         }
-        const main = mainAccounts.get(person);
-        const addChange = (boundary, from, to) => {
-          if (from !== to) changes[boundary].push(`${person} · ${label(from)} → ${label(to)}`);
-        };
         participation.forEach(({ index, account }, i) => {
           if (!i) return;
           const previous = participation[i - 1];
+          // 쉬는 판에도 이전 계정을 유지하고, 다음에 참여하기 직전에만 전환한다.
+          const boundary = index - 1;
           if (!account || !previous.account) {
-            changes[previous.index].push(`${person} · 계정 확인 필요`);
-          } else if (main && index > previous.index + 1) {
-            addChange(previous.index, previous.account, main);
-            addChange(index - 1, main, account);
-          } else {
-            addChange(previous.index, previous.account, account);
+            changes[boundary].push(`${person} · 계정 확인 필요`);
+          } else if (previous.account !== account) {
+            changes[boundary].push(`${person} · ${label(previous.account)} → ${label(account)}`);
           }
         });
       }
