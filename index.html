@@ -190,6 +190,22 @@
     .raid-live-glow {
       animation: raid-live-glow 2s ease-in-out infinite, raid-live-pulse 2s ease-in-out infinite;
     }
+    #raidOrderButton[hidden] { display: none; }
+    @media (max-width: 899px) {
+      #raidOrderButton, #raidOrderDialog { display: none; }
+    }
+    #raidOrderDialog { width: min(1000px, calc(100vw - 64px)); max-height: calc(100vh - 56px); margin: auto; color: #e6edf3; background: #161b22; border: 1px solid #303b49; border-radius: 14px; }
+    #raidOrderDialog::backdrop { background: rgb(5 8 13 / 75%); }
+    .raid-order-grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 3fr) minmax(0, 2fr); align-items: center; gap: 16px; padding: 0 14px; }
+    .raid-order-head { min-height: 36px; color: #9da9ba; font-size: 12px; background: #111720; }
+    .raid-order-row { min-height: 56px; border-bottom: 1px solid #2c3644; }
+    .raid-order-row[draggable="true"] { cursor: grab; }
+    .raid-order-row.is-drop-target { background: #213346; box-shadow: inset 0 2px #67d4ea; }
+    .raid-order-schedule { min-width: 0; }
+    .raid-order-chars { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: #a0adbd; }
+    .raid-order-change-cell { position: relative; align-self: stretch; min-width: 0; }
+    .raid-order-change { position: absolute; z-index: 1; bottom: 0; left: 0; transform: translateY(50%); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid #587593; border-radius: 5px; background: #213448; padding: 2px 7px; color: #ceebff; font-size: 11px; line-height: 15px; }
+    .raid-order-idle { color: #f0ca81; font-size: 12px; }
   </style>
 </head>
 <body class="min-h-screen pb-16">
@@ -319,6 +335,7 @@
               <i data-lucide="layers" class="w-3.5 h-3.5"></i>
               <span>모아보기</span>
             </button>
+            <button type="button" id="raidOrderButton" hidden onclick="openRaidOrder()" class="whitespace-nowrap bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-700 text-xs font-semibold px-2.5 py-1.5 rounded-lg">순서 조정</button>
             <button onclick="openAddBlockModal()" class="flex items-center whitespace-nowrap space-x-1 bg-gray-800 hover:bg-gray-700 text-gray-300 hover:text-white border border-gray-700 text-xs font-semibold px-2.5 py-1.5 rounded-lg transition">
               <i data-lucide="plus-circle" class="w-3.5 h-3.5 text-yellow-400"></i>
               <span>레이드 추가</span>
@@ -898,6 +915,21 @@
   </div>
 
   <!-- 저장 중 오버레이(saveAction) - 모달(z-[60])보다 위(z-[70])라 모달 안에서 저장할 때도 전체를 막는다. -->
+  <dialog id="raidOrderDialog" aria-labelledby="raidOrderTitle">
+    <div class="px-5 py-4 flex items-center justify-between border-b border-gray-800">
+      <h2 id="raidOrderTitle" class="text-base font-bold">레이드 순서 조정</h2>
+      <button type="button" class="text-gray-300 px-2" aria-label="닫기" onclick="document.getElementById('raidOrderDialog').close()">✕</button>
+    </div>
+    <div class="raid-order-grid raid-order-head"><span>레이드</span><span>계정 변경</span><span>쉬는 사람</span></div>
+    <div id="raidOrderRows" class="overflow-y-auto" style="max-height: calc(100vh - 240px)" ondragstart="startRaidOrderDrag(event)" ondragover="overRaidOrderDrag(event)" ondragleave="leaveRaidOrderDrag(event)" ondragend="endRaidOrderDrag()" ondrop="dropRaidOrder(event)"></div>
+    <div class="px-5 py-4 flex items-center justify-between gap-4">
+      <p id="raidOrderMessage" role="status" class="text-sm text-amber-300"></p>
+      <div class="flex gap-2 ml-auto">
+        <button type="button" id="raidOrderCancel" class="px-3 py-1.5 text-sm text-gray-300" onclick="document.getElementById('raidOrderDialog').close()">취소</button>
+        <button type="button" id="raidOrderConfirm" onclick="confirmRaidOrder()" class="px-4 py-1.5 rounded-lg text-sm font-bold bg-yellow-400 text-gray-900 disabled:opacity-40" disabled>확정</button>
+      </div>
+    </div>
+  </dialog>
   <div id="savingOverlay" class="fixed inset-0 z-[70] bg-black/60 backdrop-blur-[1px] hidden flex items-center justify-center pointer-events-auto">
     <div class="card-bg rounded-2xl px-6 py-5 border border-gray-700 shadow-2xl flex items-center gap-3">
       <i data-lucide="loader-2" class="w-5 h-5 text-amber-400 animate-spin"></i>
@@ -1845,6 +1877,8 @@
         sessionStorage.removeItem('loa_admin_mode_last_action');
         if (previous) void postActionRead('endAdminSession', { adminSession: previous });
       }
+      updateRaidOrderButton();
+      if (!on) document.getElementById('raidOrderDialog').close();
     }
 
     // 관리자 권한으로 실제 조작했을 때만 호출 - 켜두고 보기만 하는 건 유휴 타이머를 안 늘린다.
@@ -3058,6 +3092,7 @@
     }
 
     function renderTabs() {
+      updateRaidOrderButton();
       const nav = document.getElementById('tabNav');
       nav.innerHTML = '';
 
@@ -6065,6 +6100,173 @@
 
 // ─── 레이드 블록 추가 모달 ─────────────────────────────────
     // 레이드를 고르고 캐릭터 여러 명을 한 번에 새 블록으로 등록한다(공대 편성용이라 본인 캐릭터로 제한하지 않는다).
+    const raidOrderDesktop = matchMedia('(min-width: 900px) and (any-pointer: fine)');
+    const raidOrderDialog = document.getElementById('raidOrderDialog');
+    let raidOrderDraft = null;
+    let raidOrderDragged = null;
+
+    function updateRaidOrderButton() {
+      document.getElementById('raidOrderButton').hidden = !adminModeOn || viewAllMode || !raidOrderDesktop.matches;
+    }
+
+    raidOrderDesktop.addEventListener('change', () => {
+      updateRaidOrderButton();
+      if (!raidOrderDesktop.matches) raidOrderDialog.close();
+    });
+
+    raidOrderDialog.addEventListener('cancel', event => {
+      if (raidOrderDraft?.saving) event.preventDefault();
+    });
+
+    async function openRaidOrder() {
+      if (!raidOrderDesktop.matches || !isAdminModeActive() || viewAllMode || raidOrderDialog.open) return;
+      const sheetId = currentActiveTab;
+      const draft = { sheetId, blocks: [], order: [], message: '일정을 불러오는 중…' };
+      raidOrderDraft = draft;
+      const config = SHEET_CONFIG.find(cfg => cfg.id === sheetId);
+      document.getElementById('raidOrderTitle').textContent = config
+        ? `${getScheduleTabInfo(config).tabTitle} · 레이드 순서 조정` : '레이드 순서 조정';
+      renderRaidOrder();
+      raidOrderDialog.showModal();
+      const result = await postActionRead('getRaidOrder', { sheetId });
+      if (raidOrderDraft !== draft || !raidOrderDialog.open) return;
+      if (result.status !== 'success') {
+        draft.message = result.message;
+      } else {
+        draft.blocks = result.blocks;
+        draft.order = result.blocks.map((_, i) => i);
+        draft.snapshot = result.snapshot;
+        draft.blocked = result.blocked;
+        draft.message = result.blocked || (draft.blocks.length ? '' : '등록된 레이드가 없습니다.');
+      }
+      renderRaidOrder();
+    }
+
+    function raidOrderParticipation(blocks, pool) {
+      const visits = new Map();
+      const changes = blocks.map(() => []);
+      const breaks = blocks.map(() => []);
+      const accountNames = { 본: '본계', 부: '부계', 환: '환수사 계정', 워: '워로드 계정' };
+      blocks.forEach(({ cells: [owners, roster] }, index) => {
+        const seen = new Set();
+        roster.slice(1, 9).forEach((name, slot) => {
+          if (!name || isHeaderWord(name)) return;
+          const account = pool.get(name);
+          const person = baseAccount(account || owners[slot + 1] || '');
+          if (!person || seen.has(person)) return;
+          seen.add(person);
+          if (!visits.has(person)) visits.set(person, []);
+          visits.get(person).push({ index, account });
+        });
+      });
+      const label = account => {
+        const suffix = account.match(/\(([^)]+)\)$/)?.[1];
+        return suffix ? (accountNames[suffix] || suffix) : account;
+      };
+      for (const [person, participation] of visits) {
+        participation.forEach(({ index, account }, i) => {
+          if (!i) return;
+          const previous = participation[i - 1];
+          for (let waiting = previous.index + 1; waiting < index; waiting++) breaks[waiting].push(person);
+          if (!account || !previous.account) {
+            changes[previous.index].push(`${person} · 계정 확인 필요`);
+          } else if (previous.account !== account) {
+            changes[previous.index].push(`${person} · ${label(previous.account)} → ${label(account)}`);
+          }
+        });
+      }
+      return { changes, breaks };
+    }
+
+    function renderRaidOrder() {
+      const { blocks, order, blocked, saving, message } = raidOrderDraft;
+      const ordered = order.map(index => blocks[index]);
+      const pool = new Map(characterPoolData.map(char => [char.name, char.user]));
+      const { changes, breaks } = raidOrderParticipation(ordered, pool);
+      const originals = parseRaidBlocksRobust(blocks.flatMap(block => block.cells), false, raidOrderDraft.sheetId);
+      const titles = new Map(originals.map(block => [block.slots[0].sheetRow, block.title]));
+      const movable = !blocked && !saving && blocks.filter(block => !block.state).length > 1;
+      document.getElementById('raidOrderRows').innerHTML = ordered.map(({ cells, state }, position) => {
+        const [head, roster] = cells;
+        const title = titles.get(order[position] * 2 + 1) || sanitizeTitle(head[0]);
+        const names = roster.slice(1, 9).filter(Boolean).join(' · ');
+        const canMove = movable && !state;
+        const change = changes[position].join(' / ');
+        return `<div class="raid-order-grid raid-order-row" data-position="${position}" draggable="${canMove}">
+          <div class="raid-order-schedule"><div class="text-sm font-semibold"><span class="inline-block w-9 text-gray-400">${canMove ? '⠿ ' : ''}${position + 1}</span>${escapeHtml(title)}${RaidPolicy.isParallelPartyBlock(head[9]) ? ' · 2파티' : ''}${state ? ` <span class="text-xs text-gray-400">${escapeHtml(state)} · 고정</span>` : ''}</div>
+          <div class="raid-order-chars pl-9" title="${escapeHtml(names)}">${escapeHtml(names)}</div></div>
+          <div class="raid-order-change-cell">${change ? `<span class="raid-order-change" title="${escapeHtml(change)}">${escapeHtml(change)}</span>` : ''}</div>
+          <span class="raid-order-idle">${escapeHtml(breaks[position].join(', '))}</span>
+        </div>`;
+      }).join('');
+      document.getElementById('raidOrderMessage').textContent = message || '';
+      document.getElementById('raidOrderConfirm').disabled = !movable || order.every((index, position) => index === position);
+      document.getElementById('raidOrderCancel').disabled = !!saving;
+      raidOrderDialog.querySelector('[aria-label="닫기"]').disabled = !!saving;
+    }
+
+    function startRaidOrderDrag(event) {
+      const row = event.target.closest('.raid-order-row[draggable="true"]');
+      if (!row) return;
+      raidOrderDragged = Number(row.dataset.position);
+      event.dataTransfer.setData('text/plain', row.dataset.position);
+      event.dataTransfer.effectAllowed = 'move';
+    }
+
+    function overRaidOrderDrag(event) {
+      const row = event.target.closest('.raid-order-row[draggable="true"]');
+      if (raidOrderDragged === null || !row) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      row.classList.add('is-drop-target');
+    }
+
+    function leaveRaidOrderDrag(event) {
+      const row = event.target.closest('.raid-order-row');
+      if (row && (!event.relatedTarget || !row.contains(event.relatedTarget))) row.classList.remove('is-drop-target');
+    }
+
+    function endRaidOrderDrag() {
+      raidOrderDragged = null;
+      document.querySelectorAll('#raidOrderRows .is-drop-target').forEach(row => row.classList.remove('is-drop-target'));
+    }
+
+    function dropRaidOrder(event) {
+      const row = event.target.closest('.raid-order-row[draggable="true"]');
+      if (raidOrderDragged === null || !row) return;
+      event.preventDefault();
+      const { blocks, order } = raidOrderDraft;
+      const positions = order.flatMap((index, position) => blocks[index].state ? [] : [position]);
+      const movable = positions.map(position => order[position]);
+      const from = positions.indexOf(raidOrderDragged);
+      const to = positions.indexOf(Number(row.dataset.position));
+      endRaidOrderDrag();
+      if (from < 0 || to < 0 || from === to) return;
+      movable.splice(to, 0, movable.splice(from, 1)[0]);
+      positions.forEach((position, index) => { order[position] = movable[index]; });
+      renderRaidOrder();
+    }
+
+    async function confirmRaidOrder() {
+      const draft = raidOrderDraft;
+      if (!draft || draft.saving || draft.blocked || !raidOrderDesktop.matches || !isAdminModeActive() ||
+          document.getElementById('raidOrderConfirm').disabled) return;
+      draft.saving = true;
+      draft.message = '저장 중…';
+      renderRaidOrder();
+      markAdminAction();
+      const { sheetId, snapshot, order } = draft;
+      const result = await fetchActionOnce('saveRaidOrder', { sheetId, snapshot, order });
+      draft.saving = false;
+      if (result.status === 'success') {
+        raidOrderDialog.close();
+        await refreshSheets([sheetId, 'Raid_Status'], true);
+        return;
+      }
+      draft.message = result.message;
+      renderRaidOrder();
+    }
+
     function openAddBlockModal() {
       if (!selectedUser) {
         customAlert("상단 헤더의 [내 캐릭터 강조]에서 본인 계정을 먼저 선택해 주세요!");
